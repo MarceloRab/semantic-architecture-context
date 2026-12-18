@@ -1,216 +1,126 @@
-# SAC Validate — Operacionalidade e Critérios de Avaliação
+# SAC Validate — operação e critérios
 
-> Este documento define como avaliar, operar e manter a feature `validate`
-> do SAC V2.1 em projetos downstream.
+`sac_scan.py validate` é o gate determinístico de integridade das tags SAC. **Strict por padrão.** Stdlib apenas, sem parser por linguagem, sem rede, sem LLM.
 
-## O que é validate
-
-`validate` detecta **orphan tags** — tags SAC cuja linha não coincide com
-uma declaração real de símbolo no arquivo-fonte, via parse AST — e inconsistências entre `anchor_symbols` e as tags físicas dos `files:` de cada domínio.
-
-```
-python sac-context/src/sac_scan.py validate --root .
+```powershell
+python src/sac_scan.py validate --root .             # strict (padrão)
+python src/sac_scan.py validate --root . --json      # relatório estruturado
+python src/sac_scan.py validate --root . --lenient   # qualidade vira warning (migração temporária)
+python src/sac_scan.py validate --root . --warning-only  # exit 0 sempre (migração temporária)
 ```
 
-### validate vs capillarity (não confundir)
+`--strict` continua aceito (explícito, equivale ao padrão). `--strict` e `--lenient` são mutuamente exclusivos.
 
-| Superfície | Pergunta | Entrada | Status / saída |
-|---|---|---|---|
-| **validate** | A tag física casa com declaração AST? Anchor listado tem tag? | Scan AST nos `files:` | Orphans, `UNMAPPED_ANCHOR_SYMBOL`; exit 0/1 |
-| **capillarity** | Claims humanos aprovados cobrem tags canônicas? Domínio fit para Context? Payload cabe? | `context_scenarios` + `coverage_claims` no domínio | (A) `status` `UNRATED` \| `INVALID_CONTRACT` \| `INSUFFICIENT` \| `SUFFICIENT`; (B) `fitness_status` `null` \| `TOO_THIN` \| `UNFIT` \| `OVER_SELECT` \| `FIT`; (C) `payload_status` `OK` \| `OVER_BUDGET` + `payload_warn`; `quality_status=PASS` com `SUFFICIENT`+`FIT`+(`OK`\|`OVER_BUDGET`); campos `uncovered_scenarios`, `missing_roles`, `context_unfit_claims`, `uncontracted_context_tag_count`, `context_selected_tag_count`, `payload_warn` |
-| **scan (motor)** | Quantos arquivos/tags o engine leu? | Context/Discover/capillarity | `files_scanned`, `files_listed` — telemetria |
-| **open (agente)** | Quais arquivos o agente abriu na sessão? | Handoff manual | Motivo por arquivo; ≠ `files_scanned` |
+Saída de texto: warnings primeiro; no fim, o bloco `blocking (N):` com cada violação que reprova, logo acima da linha `SAC validate FAILED`. O JSON traz `summary_by_code` (contagem por código; warning fora do formato `<file>:<line>: <code>` conta como `unparsed`).
 
-- **coverage_claims** = rastreabilidade no manifesto; **não** substituem tags no código.
-- **minimum_source_tag_lines** = tuples físicos únicos exigidos; pode ser menor que contagem de claims (N claims → 1 linha).
-- **tags físicas** = SSOT semântica; constraints vêm só delas.
-- Capillarity é **on-demand** (`capillarity --domain` / `assess_sac_capillarity`); **nunca** no boot Route→Context.
-- Domínio legado sem metadata capillarity ⇒ assessor `UNRATED`; validate continua independente.
-- **Overflow de Context / eixo C:** `context_payload_too_large` ou `payload_status=OVER_BUDGET` / `payload_warn=OVER_BUDGET` → **MUST** `discover_sac(domain_id)` depois `get_sac_constraints(symbol, filepath∈files:)`; Context **não** trunca constraints. **MUST NOT** reduzir `files:`/tags/claims aprovados só para caber no budget ou “passar” capillarity. `OVER_BUDGET` com `SUFFICIENT`+`FIT` é WARN de payload, não FAIL de cobertura.
+```powershell
+python src/sac_scan.py validate --root . --summary                     # + contagem por código
+python src/sac_scan.py validate --root . --save-baseline <tmp>/base.json   # grava o estado atual
+python src/sac_scan.py validate --root . --baseline <tmp>/base.json        # só o que é novo/resolvido
+```
 
-## Exit codes
+Baseline (`sac-validate-baseline-v1`): cada warning sem o `:<linha>` (código movido não conta como novo), por contagem. `--baseline` lista `new` e `resolved` (JSON: `baseline`); **nunca muda o exit** — violação bloqueante já presente no baseline continua reprovando. Arquivo ilegível ou de outro formato: exit 2 `baseline_invalid`. Guardar o baseline fora do repo (scratchpad/temp). Usar o mesmo `--root` (relativo ou absoluto) ao gravar e ao comparar: a chave traz o caminho na forma que o `--root` produz.
 
-| Code | Significado | Ação CI |
+## Configuração do projeto no índice
+
+Linhas `chave: valor` no preâmbulo de `.sac/domains.md` (antes do primeiro `## `). O índice pertence ao projeto alvo e é preservado por `install.py`. Escrita (`split-v1`) por `sac_scan.py drawer-apply --meta key=value [--meta …] --root .` (`none` remove): dry-run com `meta[]` e `approval_required: APROVAR SAC META <chaves>`, depois `--write`; valores conferidos pelas mesmas regras abaixo antes de gravar.
+
+| Linha | Efeito | Findings (bloqueiam) |
 |---|---|---|
-| 0 | Nenhum orphan encontrado | PASS |
-| 1 | Orphans detectados | FAIL hard |
-| 2 | Erro de uso ou I/O (root inválido, etc.) | FAIL hard |
+| `scan_ignore: <dir>, <dir>` | Diretórios relativos à raiz (saída de build, código gerado) que nenhuma varredura de raiz entra (`validate`, `repo-map`, `diff-check`, `lookup` sem `--path` e a evidência de alvos `verify:`/`replacement:`) | `DOMAIN_INDEX_SCAN_IGNORE_INVALID` (absoluto, `..`, drive ou não é diretório; nunca aplicado), `DOMAIN_INDEX_FILES_IGNORED` (`files:` dentro de diretório ignorado) |
+| `context_max_bytes: <int>` | Limite do payload de `context` (≥ 512). Ordem: `SAC_CONTEXT_MAX_BYTES` > esta linha > 12288; o payload diz a origem em `max_payload_source` (`env`/`manifest`/`default`) | `DOMAIN_INDEX_CONTEXT_LIMIT_INVALID`; o `context` devolve `invalid_context_payload_limit` com `source` |
+| `ui_locale: <path>` | Arquivo base de traduções (`.json`, `.arb`, `.dart`, `.ts`, `.js`) relativo à raiz usado por `locate-ui` para cruzar chaves i18n com texto visível na tela | `DOMAIN_INDEX_UI_LOCALE_INVALID` (`validate` bloqueia; `locate-ui` falha fechado com `ui_locale_invalid`) |
 
-> Use `--warning-only` para adotção gradual (VAL-2): o CI não falha mesmo com orphans, permitindo corrigir a dívida incrementalmente.
+Chave repetida: `DOMAIN_INDEX_META_DUPLICATE` (nenhum dos valores é escolhido). Engine anterior a estas chaves recusa o manifesto `split-v1` com `domain_manifest_invalid`: atualizar os scripts `src/sac_*.py` antes de declarar.
 
-## Métricas de Qualidade
+## O que bloqueia (exit 1)
 
-### Precisão
-
-| Métrica | Definição | Limiar mínimo |
-|---|---|---|
-| False positive rate | Tags reportadas como órfãs que não são órfãs | ≤ 1% |
-| False negative rate | Orphans não detectados pelo parser | 0% (obrigatório) |
-| Unknown-language recall | Arquivos em linguagem sem parser são warning, não erro | N/A |
-
-### Performance
-
-| Cenário | SLA |
+| Código | Regra |
 |---|---|
-| 1 arquivo Dart (~500 LOC) | < 200ms |
-| 1 arquivo Python (~500 LOC) | < 50ms |
-| Repositório médio Dart (~500 arquivos) | < 30s |
-| Repositório Python (~500 arquivos) | < 10s |
+| orphan | O símbolo da tag deve aparecer como **palavra inteira** na primeira linha de código abaixo do bloco SAC contíguo. Comentários contíguos (exceto pré-processador C/C++ `#include`/`#define`/`#if*`/`#endif`/`#pragma`), blocos `/* ... */` e anotações/decorators `@...` / `#[...]` (inclusive multilinha com `()`/`[]` balanceados) são pulados; linha em branco quebra o bloco. Inline `// SAC-ACK: <symbol>` / `# SAC-ACK: <symbol>` libera apenas o símbolo nomeado (ou segmento final) e rejeita `all`. Símbolo qualificado (`Classe.metodo`) é declarado pelo último segmento. |
+| `uncontracted_cross_domain_symbol` | Símbolo tagueado em arquivo de ≥2 domínios exige `SAC:REGR` com `verify:` não vazio. |
+| `invalid_trigger`, `arch_imperative_required`, `regr_verify_required`, `deprecated_replacement_required`, `unsupported_sac_grammar` | Gramática canônica. |
+| `verbose_narrative_constraint` | Termo narrativo da denylist do engine (`_FORBIDDEN_NARRATIVE_RE`). |
+| `constraint_too_verbose` | Mais de 25 palavras, **sem contar** a cláusula terminal `verify:`/`replacement:`. |
+| `forbidden_markup_in_constraint` | Crase, `[]` ou `{}` na constraint. |
+| `regr_verify_trailing_punctuation` | `verify:` terminando em `.`, `;` ou `:`. |
+| `regr_verify_self_reference` (somente `lint-tag`) | Alvo de `REGR verify:` igual ao próprio símbolo da tag. No `validate` sai como warning (para tags existentes); no `lint-tag` (`_LINT_ONLY_BLOCKING_CODES`) bloqueia antes de gravar tags novas/editadas. |
+| `tag_without_claim` com `requires_claim=yes` (somente `lint-tag`) | Em domínio com `coverage_claims`, `lint-tag` bloqueia quando `requires_claim=yes` (`REGR`, `DEPRECATED` ou `ARCH` em `anchor_symbols`); `ARCH` suplementar não-âncora recebe `enters_context=yes requires_claim=no` (entra no `get_sac_context` sem disparar `OVER_SELECT` nem bloquear `lint-tag`). |
+| `UNMAPPED_ANCHOR_SYMBOL` | `anchor_symbols` do domínio sem tag física nos `files:`. |
+| `verify_target_unresolved` | Alvo de `REGR verify:` que não existe no repo: precisa ser nome de arquivo/diretório (com ou sem extensão) ou ter todo segmento (`A.b`) como identificador inteiro em código, fora de linhas SAC. |
+| `replacement_target_unresolved` | Mesma regra para `DEPRECATED replacement:` (`none` sempre válido; alvo com `/` ou `:` resolve pelo basename). |
+| `ui_slot_invalid`, `ui_screen_required`, `ui_triggers_required`, `ui_flow_target_required` | Gramática e slots fechados (`;` separados) de `SAC:UI: SCREEN|FLOW|ACTION`. |
+| `ui_trigger_unresolved`, `ui_domain_unresolved` | Alvo de `SAC:UI triggers:` inexistente no repo ou `domain:` ausente de `.sac/domains.md`. |
+| `ui_trigger_self_reference` (somente `lint-tag`) | Alvo de `SAC:UI triggers:` igual ao próprio símbolo da tag (no `validate` sai como warning). |
+| `signals_lexicon_invalid` | `.sac/signals.json` (ou `SAC_signals.json`) existe mas é inválido (JSON, `version != 1`, categoria fora de `[a-z][a-z0-9_]*`, lista vazia ou regex que não compila). |
 
->Performance medida em hardware padrão CI (2 vCPU, 4GB RAM).
+## Warnings (não bloqueiam; exit inalterado)
 
-### Coverage Matrix — Dart
+| Código | Regra |
+|---|---|
+| `regr_verify_self_reference` | Tag `SAC:REGR` cujo `verify:` referencia o próprio símbolo da tag (não auto-satisfatório no `diff-check`; bloqueia no `lint-tag`). |
+| `ui_trigger_self_reference` | Tag `SAC:UI` cujo `triggers:` referencia o próprio símbolo da tag (bloqueia no `lint-tag`). |
+| `tag_without_claim` | Tag sem claim correspondente em domínio com `coverage_claims`, reportada com `enters_context=yes requires_claim=yes|no` (não bloqueia no `validate`; `ARCH` suplementar não-âncora tem `requires_claim=no` e não gera `OVER_SELECT`, enquanto `OVER_BUDGET` no `context` retém por prioridade `RULE > CONSTRAINT`). |
+| `untagged_signal_symbol` | Com léxico presente: símbolo de arquivo de domínio cujo corpo casa um sinal do léxico e não tem tag (nem é helper privado `_x` chamado por símbolo tagueado no mesmo arquivo). Substitui `coarse_coverage_lazy_domain` nos arquivos suportados. |
+| `constraint_unresolved_identifier` | Token com forma de código na constraint (snake_case, camelCase, PascalCase com 2+ corcovas, CONST_CASE) que não aparece em código. Warning porque regra `NEVER` pode nomear API corretamente ausente. |
+| `tag_obligation_overload` | Mais de 2 modais (`MUST`, `MUST NOT`, `NEVER`, `ONLY`) na constraint, excluindo o `MUST verify:` terminal. Proxy de tag que deveria ser dividida. |
+| `coarse_coverage_lazy_domain` | Fallback sem léxico (ou em extensão não suportada): arquivo > 400 linhas não vazias com menos de 4 símbolos tagueados. |
 
-| Construct | Detectado como declaração? | Notas |
-|---|---|---|
-| `class Foo` | ✅ | |
-| `abstract class Foo` | ✅ | |
-| `mixin Foo` | ✅ | |
-| `extension Foo` | ✅ | |
-| `enum Foo` | ✅ | |
-| `interface class Foo` | ✅ | |
-| `function de retorno explícito` | ✅ | |
-| `function void foo()` | ✅ | |
-| `Future<T> foo()` | ✅ | |
-| `method` em classe | ✅ | |
-| `getter` | ✅ | |
-| `setter` | ✅ | |
-| `field declaration` | ✅ | |
-| `type alias` | ✅ | |
-| `function de retorno implícito` | ❌ | Gaps conhecidos |
-| `variable local` | ❌ | Fora do escopo V2.1 |
-| `callable` (lambda) | ❌ | Fora do escopo V2.1 |
+Evidência de referência: identificadores de arquivos de código e esquema (`.dart .py .ts .tsx .js .mjs .jsx .go .rs .kt .swift .java .cs .c* .h* .ps1 .sql .graphql .proto .yaml`) sob a raiz, mesmos diretórios ignorados do scan, arquivos > 2 MB pulados. Linhas SAC nunca contam: uma tag não resolve a si mesma. Prova existência, não pertinência do alvo.
 
-### Coverage Matrix — Python
+## Léxico de sinais e `signals`
 
-| Construct | Detectado como declaração? | Notas |
-|---|---|---|
-| `class Foo` | ✅ | |
-| `def foo():` | ✅ | |
-| `async def foo():` | ✅ | |
-| Assignment top-level (`x = ...`) | ✅ | |
-| Assignment em método | ❌ | Fora do escopo |
-| `lambda` | ❌ | Fora do escopo |
+`.sac/signals.json` pertence ao projeto alvo (exemplo em `docs/SAC_signals.example.json`). Mapeia categoria → regex que marcam uma linha de código como sinal de risco:
 
-## Critérios de Opt-in para Projetos
-
-### Adoção gradual (recomendado)
-
-1. **Fase 1 — dry-run**: rodar `validate` sem fail no CI; coletar orphans existentes.
-2. **Fase 2 — warning-only**: manter o CI passando com `--warning-only` enquanto resolve orphans documentados via `SAC-ACK` nas linhas correspondentes.
-3. **Fase 3 — hard-fail**: remover `--warning-only` do `sac_guard.yml` após 0 orphans.
-
-```bash
-# Fase 1 e 2: observar sem fail
-python sac-context/src/sac_scan.py validate --root . --json | jq '.orphans'
-
-# Fase 2 no CI: warning-only
-python sac-context/src/sac_scan.py validate --root . --warning-only
-
-# Fase 3: hard-fail (remover --warning-only)
-python sac-context/src/sac_scan.py validate --root .
+```json
+{"version": 1, "signals": {"persistence": ["\\.(?:insert|upsert|update)\\("], "shared_state": ["\\bnotifyListeners\\("]}}
 ```
 
-### Pré-requisitos para hard-fail
-
-- [ ] Tree-sitter + tree-sitter-dart instalados no CI
-- [ ] 0 orphans no baseline do projeto
-- [ ] Equipe sabe usar `SAC-ACK` por linha
-
-## Critérios de Avaliação de Feature
-
-Para declarar `validate` pronto para produção em um projeto:
-
-| Critério | Pergunta | Resposta esperada |
-|---|---|---|
-| Correctness | O parser não emite false negatives em fixtures conhecidos? | ✅ SIM |
-| Correctness | False positives em comentários de documentação são aceitos? | ⚠️ Documentar gaps |
-| Performance | CI total (diff-check + validate) < 60s? | ✅ SIM ou plano de otimização |
-| Operacional | Equipe sabe interpretar warnings de `unsupported_language`? | ✅ Treinamento fatto |
-| Operacional | `SAC-ACK` por linha é suficiente para liberar orphans residuais? | ✅ SIM |
-| Propagação | Mirror usa a fonte canônica `rabelo-standards/sac-context/`, rejeita fonte alternativa e preserva `SAC_domains.md` do filho? | ✅ SIM |
-| Manutenção | Quem mantém os parsers quando a linguagem evolui? | Processo definido |
-
-## Edge Cases Conhecidos
-
-### Tag em doc comment
-
-```dart
-/// SAC:ARCH: WARNING - Foo: ...
-class Foo {}
+```powershell
+python src/sac_scan.py signals --root . --domain <id> [--json]
+python src/sac_scan.py signals --root . --path lib/a.dart --path lib/b.dart [--json]   # domínio ainda não registrado
 ```
 
-**Comportamento atual**: a linha do doc comment não coincide com a declaração → reported as orphan. Isso é **intencional** — tags em doc comments não são verificação de símbolo.
+Saída: por arquivo, símbolos-sinal (categorias, `covered_by: tag|subordinate|null`), `coverage`, `tagged_without_signal` (tag sem sinal: ruído ou léxico incompleto) e `candidates` — a lista fechada de símbolos-sinal sem tag. Exit 2 com `signals_lexicon_missing`/`signals_lexicon_invalid`.
 
-**Recomendação**: mover tag para a linha anterior à declaração. Se houver múltiplas tags, usar bloco contíguo `ARCH` → `REGR` → `DEPRECATED` → assinatura; todas são associadas à mesma declaração.
+Limites: declarações vêm do extrator léxico unificado (`DeclSpan`) do `repo-map` (`.dart`, `.ts`, `.tsx`, `.js`, `.mjs`, `.jsx`, `.py`, `.ps1`, `.go`, com suporte a membros internos e classes envolventes); membro não visto é atribuído à declaração que o contém. `repo-map --query` e `--unrouted` atualizam `.sac/repo_map.md` automaticamente in place quando ausente ou stale (`refreshed`/`refresh_reason`), enquanto `repo-map --check` permanece estritamente read-only. Extensões sem extrator aparecem em `files_unsupported`, nunca são puladas em silêncio. Regex é proxy: calibrar o léxico do filho olhando `candidates` e `tagged_without_signal`.
 
-### Tag em string ou literal
+Exit `2`: raiz inválida ou erro de uso/I/O.
 
-```dart
-var example = '// SAC:ARCH: WARNING - Foo: ...';
+## Escopo de linguagens
+
+A regra de orphan lê texto, então vale para toda extensão escaneada (`.dart .py .ps1 .js .mjs .jsx .ts .tsx .kt .swift .java .go .rs .cs .c .cc .cpp .h .hpp`) com marcador `//` ou `#`. Não há dependência de `tree-sitter`; remover `unsupported_language` do ambiente é esperado.
+
+No `diff-check` (2 passadas sobre hunks `+` e `-`, paths POSIX, atribuição de método interno + classe envolvente em `.dart`/`.ts`/`.tsx`/`.js`/`.mjs`/`.jsx`/`.py`/`.ps1`/`.go`), `verify:` não é auto-satisfatório, `REGR: CRITICAL` bloqueia qualquer edição descoberta e `REGR: WARNING` bloqueia edição descoberta de assinatura (emitindo warning com exit 0 em edição apenas de corpo); override exige `SAC-ACK: <symbol>` explícito (rejeita `all`). Para renomear símbolos com segurança após `split-v1`, usar `sac_scan.py rename --old <old> --new <new> [--path <file>] [--write] [--json]`.
+
+## Idempotência e conformidade
+
+- Mesma árvore → mesma saída em bytes (relatório ordenado). `smoke.mjs` roda cada caso duas vezes e compara.
+- Corpus de conformidade: `mcp/conformance.json` (limpos e inválidos por código, incluindo `SAC:UI`). Executado por `cd mcp && npm run smoke`. Novo código de qualidade exige um caso positivo e um negativo no corpus.
+
+## Formato JSON
+
+```json
+{
+  "orphans": [{"file": "lib/foo.dart", "line": 42, "tag_type": "ARCH", "symbol": "Foo", "reason": "symbol not named on the first code line below the SAC block"}],
+  "warnings": ["lib/bar.dart:12: verbose_narrative_constraint symbol=Bar term='responsible for'"],
+  "count": 1,
+  "cross_domain_violations": [],
+  "quality_violations": ["lib/bar.dart:12: verbose_narrative_constraint symbol=Bar term='responsible for'"]
+}
 ```
 
-**Comportamento atual**: se a tag está dentro de uma string/literal, não é parseada como tag (sac_engine faz filtering). Validate verifica só linhas com tag real.
+## Adoção em projeto filho
 
-### Heritage forms (legado)
+1. **Dry-run:** `validate --root . --json` e contar `orphans` + `quality_violations` (cada forma antiga precisa de destino: migrar por `TAG_DELTA` aprovado ou rejeitar com a ação de recuperação do código).
+2. **Migração (temporária):** CI com `--lenient` ou `--warning-only`, com prazo registrado.
+3. **Estado final:** CI em strict (o template `sac_guard.yml` já vem assim).
 
-```dart
-// SAC:REGR: WARNING - If modifying Foo, verify: Bar.
-```
+## validate vs capillarity
 
-Forma legada é reconhecida pelo `sac_engine` mas **não é validada** pelo `validate` (V2.1 só valida forma canônica `SAC:<TAG>: <TRIGGER> - <Symbol>:`).
+`validate` prova integridade física (tag ↔ símbolo, gramática, multimembership). `capillarity` mede suficiência de claims declarados; não substitui `validate` e não entra no hot path.
 
-## Manutenção de Parsers
+## Edge cases
 
-### Quando atualizar parser Dart
-
-- Nova versão da linguagem Dart adiciona novos constructos de declaração
-- Testes fixtures revelam false negatives
-- Release notes do Dart indicam mudança em AST
-
-### Quando atualizar parser Python
-
-- Nova versão Python altera AST (e.g. `match...case` patterns)
-- Testes fixtures revelam false negatives
-
-### Processo de atualização parser
-
-1. Adicionar construct ao `_get_declarations_dart` ou `_get_declarations_python`
-2. Adicionar fixture em `sac-context/fixtures/validate/`
-3. Executar `python sac-context/src/sac_scan.py validate --root sac-context/fixtures/validate/`
-4. Verificar exit 0 e contagem esperada de orphans
-5. Propagar para template
-
-## Warnings e seus Significados
-
-| Warning | Causa | Ação |
-|---|---|---|
-| `unsupported_language dart (tree-sitter not installed)` | tree-sitter não está no environment | Instalar `tree-sitter` + `tree-sitter-dart` |
-| `unsupported_language dart (tree-sitter-dart not available)` | Parse falhou | Verificar compatibilidade de versão |
-| `read_error <exc>` | Arquivo não pode ser lido | Verificar permissões |
-| `decode_error <exc>` | Encoding inválido | Arquivo corrompido ou binário |
-| `unknown_tag SAC:FOO` | Tag com tipo desconhecido | Corrigir gramática ou adicionar ao registry |
-| `invalid_trigger tag=<tipo> trigger=<valor> allowed=<lista>` | Tag parseável usa `on=` fora do vocabulário ARCH ou do padrão REGR/DEPRECATED | HALT; corrigir por proposta literal aprovada |
-| `legacy_trigger` | Tag usa `RULE|CONSTRAINT|WARNING|CRITICAL`; continua visível com condição vazia | Migrar por proposta literal para `on=<condition>` |
-| `arch_imperative_required` | `SAC:ARCH` não contém `MUST`, `NEVER` ou `ONLY` | HALT; tornar a invariante imperativa sem inventar semântica |
-| `regr_verify_required` | `SAC:REGR` não possui alvos terminais `verify:` | HALT; preservar a constraint existente e propor alvos concretos |
-| `deprecated_replacement_required` | `SAC:DEPRECATED` sem `replacement:<símbolo|none>` terminal | Corrigir a tag; uso novo permanece bloqueado |
-| `UNMAPPED_ANCHOR_SYMBOL domain=<id> symbol=<nome>` | `anchor_symbols` lista símbolo sem tag física correspondente nos `files:` do domínio | HALT no closeout do onboard; injetar somente linha literal aprovada ou remover/corrigir o anchor por decisão humana |
-
-## Dependências
-
-```txt
-# Para validate completo (Dart + Python)
-tree-sitter>=0.23
-tree-sitter-dart>=3.0
-
-# Para Python-only (Python, sem Dart AST)
-# Nenhuma dependência adicional (stdlib only)
-```
-
-## Referências
-
-- `sac-context/docs/SAC_V2.md` — gramática e usage
-- `sac-context/src/sac_validate.py` — implementação do parser
-- `sac-context/ci/sac_guard.yml` — fonte canônica; cópia em template é snapshot derivado de bootstrap
-- `skills/catalog/domains/context-governance/sac-context/SKILL.md`
+- Tag em doc comment ou string: só conta se a linha casar a gramática canônica; a posição é checada como qualquer outra.
+- Forma legada de REGR (`If modifying ... verify:`): aceita pelo parser; código novo usa a forma canônica.

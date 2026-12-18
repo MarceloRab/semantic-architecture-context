@@ -1,4 +1,4 @@
-"""Parse .sac/domains.md (Route index). Stdlib-only.
+"""Parse .sac/domains.md (or sac-context/docs/SAC_domains.md) Route index. Stdlib-only.
 
 L0 catalog is compact (module/intent only). Expand with domain_id returns
 files/anchors for Discover/Verify. Membership uses files: lists.
@@ -11,11 +11,11 @@ import os
 import re
 from typing import Any
 
-_DOMAINS_REL = os.path.join(".sac", "domains.md")
-_LEGACY_DOMAINS_RELS = (
-    os.path.join("sac-context", "docs", "SAC_domains.md"),
-    os.path.join("docs", "SAC_domains.md"),
-)
+_STANDALONE_DOMAINS_REL = os.path.join(".sac", "domains.md")
+_EMBEDDED_DOMAINS_REL = os.path.join("sac-context", "docs", "SAC_domains.md")
+_DOMAINS_REL = _STANDALONE_DOMAINS_REL
+# Embedded layout fallback when standalone .sac/domains.md is absent.
+_LEGACY_DOMAINS_REL = _EMBEDDED_DOMAINS_REL
 
 PAUSE_HINT = (
     "Qual domain_id expandir, ou informe filepath direto?"
@@ -82,8 +82,35 @@ def attach_gates_bypassed(
     return payload
 
 
+def uses_embedded_layout(root: str) -> bool:
+    """True when embedded sac-context/docs/SAC_domains.md is present and .sac/domains.md is absent."""
+    standalone = os.path.isfile(os.path.join(root, _STANDALONE_DOMAINS_REL))
+    embedded = os.path.isfile(os.path.join(root, _EMBEDDED_DOMAINS_REL))
+    return embedded and not standalone
+
+
+def drawer_template_for_root(root: str) -> str:
+    """Default split-v1 drawer path template matching the active root layout."""
+    return EMBEDDED_DRAWER_TEMPLATE if uses_embedded_layout(root) else STANDALONE_DRAWER_TEMPLATE
+
+
+def sac_domains_index_rel(root: str) -> str:
+    """Repo-relative index actually read: standalone .sac/domains.md first, embedded fallback."""
+    rel = _EMBEDDED_DOMAINS_REL if uses_embedded_layout(root) else _STANDALONE_DOMAINS_REL
+    return rel.replace(os.sep, "/")
+
+
+def sac_domains_index_warnings(root: str) -> list[str]:
+    """Closed warnings about index resolution (surfaced by Route)."""
+    standalone = os.path.isfile(os.path.join(root, _STANDALONE_DOMAINS_REL))
+    embedded = os.path.isfile(os.path.join(root, _EMBEDDED_DOMAINS_REL))
+    if standalone and embedded:
+        return ["domains_index_embedded_ignored: sac-context/docs/SAC_domains.md exists but .sac/domains.md wins"]
+    return []
+
+
 def sac_domains_path(root: str) -> str:
-    return os.path.normpath(os.path.join(root, _DOMAINS_REL))
+    return os.path.normpath(os.path.join(root, sac_domains_index_rel(root)))
 
 
 def normalize_repo_path(path: str) -> str:
@@ -96,167 +123,91 @@ def normalize_repo_path(path: str) -> str:
     return p
 
 
-def _legacy_has_project_domains(path: str) -> bool:
-    try:
-        with open(path, "r", encoding="utf-8") as fh:
-            for line in fh:
-                m = _HEADER_RE.match(line)
-                if m:
-                    header_id = m.group(1).strip().lower()
-                    if header_id and header_id not in _SKIP_DOMAIN_IDS:
-                        return True
-    except OSError:
-        pass
-    return False
+# Block field -> parsed key. List fields take `  - item` lines (an inline value is
+# the only item); CSV fields one line. A `  - item` under any other field is
+# `domain_drawer_invalid`, never dropped.
+_LIST_FIELDS = {
+    "files": "files",
+    "coverage_claims": "coverage_claims_raw",
+    "rules": "rules_raw",
+    "known_gaps": "known_gaps",
+}
+_CSV_FIELDS = {"anchor_symbols": "anchor_symbols", "directives": "directive_ids"}
 
 
-def resolve_domains_manifest(root: str) -> tuple[str | None, dict[str, Any] | None]:
-    """Resolve active domains manifest path according to the 5-state legacy matrix.
-
-    States:
-    1. .sac/domains.md present, legacy absent: (current_path, None)
-    2. .sac/domains.md absent, legacy present with >= 1 project domain:
-       (None, sac.environment.domains_manifest_legacy_layout error)
-    3. .sac/domains.md absent, legacy present only with template/howto:
-       (None, None) -> treated as absent manifest
-    4. Both .sac/domains.md and legacy present:
-       (None, sac.environment.domains_manifest_ambiguous error)
-    5. Neither present: (None, None) -> treated as absent manifest
-    """
-    current_path = sac_domains_path(root)
-    has_current = os.path.isfile(current_path)
-
-    legacy_found: list[str] = []
-    for rel in _LEGACY_DOMAINS_RELS:
-        p = os.path.normpath(os.path.join(root, rel))
-        if os.path.isfile(p) and p != current_path and p not in legacy_found:
-            legacy_found.append(p)
-
-    has_legacy = len(legacy_found) > 0
-
-    if has_current and has_legacy:
-        legacy_display = relativize_under_root(root, legacy_found[0])
-        current_display = relativize_under_root(root, current_path)
-        return None, {
-            "error": True,
-            "code": "sac.environment.domains_manifest_ambiguous",
-            "message": (
-                f"Both {current_display} and legacy domains manifest ({legacy_display}) exist. "
-                f"Remove the legacy manifest file."
-            ),
-            "current_path": current_display,
-            "legacy_path": legacy_display,
-            "remediation": f"Remove the legacy manifest file ({legacy_display}).",
-        }
-
-    if has_current and not has_legacy:
-        return current_path, None
-
-    if not has_current and has_legacy:
-        if any(_legacy_has_project_domains(p) for p in legacy_found):
-            legacy_display = relativize_under_root(root, legacy_found[0])
-            current_display = relativize_under_root(root, current_path)
-            return None, {
-                "error": True,
-                "code": "sac.environment.domains_manifest_legacy_layout",
-                "message": (
-                    f"Legacy domains manifest found at {legacy_display} containing project domains. "
-                    f"Move it to {current_display}."
-                ),
-                "legacy_path": legacy_display,
-                "target_path": current_display,
-                "remediation": f"Move {legacy_display} to {current_display}.",
-            }
-        return None, None
-
-    return None, None
+def _new_block(domain_id: str) -> dict[str, Any]:
+    block: dict[str, Any] = {"domain_id": domain_id, "_fields_seen": set()}
+    for key in (*_LIST_FIELDS.values(), *_CSV_FIELDS.values()):
+        block[key] = []
+    return block
 
 
-def parse_sac_domains(root: str) -> list[dict[str, Any]]:
-    """Return onboarded domain blocks (excludes template / howto sections)."""
-    manifest_path, err = resolve_domains_manifest(root)
-    if manifest_path is None or not os.path.isfile(manifest_path):
-        return []
-
-    try:
-        with open(manifest_path, "r", encoding="utf-8") as fh:
-            lines = fh.read().splitlines()
-    except OSError:
-        return []
-
+def _parse_blocks(lines: list[str]) -> list[dict[str, Any]]:
+    """Parse `## id` + `- field:` blocks (monolith index body or one drawer)."""
     domains: list[dict[str, Any]] = []
     current: dict[str, Any] | None = None
-    in_files = False
-    in_coverage_claims = False
+    list_key: str | None = None
+    last_field: str | None = None
 
     def _flush() -> None:
-        nonlocal current, in_files, in_coverage_claims
+        nonlocal current, list_key
         if current is None:
             return
         domain_id = str(current.get("domain_id", "")).strip()
         if domain_id and domain_id.lower() not in _SKIP_DOMAIN_IDS:
-            current.setdefault("files", [])
-            current.setdefault("anchor_symbols", [])
-            current.setdefault("coverage_claims_raw", [])
-            current.setdefault("_fields_seen", set())
             domains.append(current)
         current = None
-        in_files = False
-        in_coverage_claims = False
+        list_key = None
 
-    for raw in lines:
+    for number, raw in enumerate(lines, 1):
         header = _HEADER_RE.match(raw)
         if header:
             _flush()
-            domain_id = header.group(1).strip()
-            current = {
-                "domain_id": domain_id,
-                "files": [],
-                "anchor_symbols": [],
-                "coverage_claims_raw": [],
-                "_fields_seen": set(),
-            }
-            in_files = False
-            in_coverage_claims = False
+            current = _new_block(header.group(1).strip())
+            last_field = None
             continue
 
         if current is None:
             continue
 
-        if in_files:
-            file_item = _FILE_ITEM_RE.match(raw)
-            if file_item:
-                current["files"].append(file_item.group(1).strip().replace("\\", "/"))
+        if list_key is not None:
+            item = _FILE_ITEM_RE.match(raw)
+            if item:
+                value = item.group(1).strip()
+                if list_key == "files":
+                    value = value.replace("\\", "/")
+                current[list_key].append(value)
                 continue
             if raw.startswith("  - "):
                 continue
-            in_files = False
-
-        if in_coverage_claims:
-            claim_item = _FILE_ITEM_RE.match(raw)
-            if claim_item:
-                current["coverage_claims_raw"].append(claim_item.group(1).strip())
-                continue
-            if raw.startswith("  - "):
-                continue
-            in_coverage_claims = False
+            list_key = None
 
         field = _FIELD_RE.match(raw)
         if not field:
+            domain_id = str(current["domain_id"]).strip()
+            if raw.startswith("  - ") and domain_id.lower() not in _SKIP_DOMAIN_IDS:
+                raise DomainIndexError(
+                    "domain_drawer_invalid",
+                    f"line {number}: `  - ` item outside a list field (after `{last_field}`).",
+                    domain_id=domain_id,
+                    field=last_field,
+                    line=number,
+                )
             continue
         key, value = field.group(1), field.group(2).strip()
         current["_fields_seen"].add(key)
-        if key == "files":
-            in_files = True
-            in_coverage_claims = False
-            continue
-        if key == "coverage_claims":
-            in_coverage_claims = True
-            in_files = False
-            continue
-        if key == "anchor_symbols":
+        last_field = key
+        if key in _LIST_FIELDS:
             if value:
-                current["anchor_symbols"] = [
+                current[_LIST_FIELDS[key]].append(
+                    value.replace("\\", "/") if key == "files" else value
+                )
+            else:
+                list_key = _LIST_FIELDS[key]
+            continue
+        if key in _CSV_FIELDS:
+            if value:
+                current[_CSV_FIELDS[key]] = [
                     p.strip() for p in value.split(",") if p.strip()
                 ]
             continue
@@ -271,12 +222,510 @@ def parse_sac_domains(root: str) -> list[dict[str, Any]]:
             "drawer_refs",
             "tag_count",
             "on_edit",
-            "known_gaps",
         }:
             current[key] = value
 
     _flush()
     return domains
+
+
+# --- split-v1: compact manifest (Route L0) + one drawer file per domain ----------
+
+SPLIT_FORMAT = "split-v1"
+INTENT_MAX = 50
+_SPLIT_MARKER_RE = re.compile(r"^format:\s*split-v1\s*$", re.MULTILINE)
+_DRAWER_TEMPLATE_RE = re.compile(r"^sac_drawer:\s*(\S+)\s*$", re.MULTILINE)
+_MANIFEST_ROW_RE = re.compile(r"^(\S+) \| (.*) \| (\d+)$")
+_MANIFEST_META_RE = re.compile(r"^(#|>|format:|sac_drawer:|scan_ignore:|context_max_bytes:|ui_locale:)")
+# Project-owned settings: `key: value` lines in the index preamble (before the first `## ` block).
+INDEX_META_KEYS = ("scan_ignore", "context_max_bytes", "ui_locale")
+UI_LOCALE_EXTS = frozenset({".json", ".arb", ".dart", ".ts", ".js"})
+CONTEXT_MAX_BYTES_MIN = 512
+_DOMAIN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
+STANDALONE_DRAWER_TEMPLATE = ".sac/domains/{domain_id}.md"
+EMBEDDED_DRAWER_TEMPLATE = "sac-context/docs/domains/{domain_id}.md"
+DRAWER_TEMPLATE = STANDALONE_DRAWER_TEMPLATE
+
+
+class DomainIndexError(Exception):
+    """Explicit index/drawer failure; `.payload` is the MCP/CLI error body."""
+
+    def __init__(self, code: str, message: str, **extra: Any) -> None:
+        super().__init__(message)
+        self.payload: dict[str, Any] = {
+            "error": True,
+            "code": code,
+            "message": message,
+            **extra,
+        }
+
+
+def truncate_intent(intent: str, limit: int = INTENT_MAX) -> str:
+    """Manifest-sized intent: single line, no pipes, <= limit chars."""
+    text = " ".join((intent or "").split()).replace("|", "/")
+    if len(text) <= limit:
+        return text
+    return text[: limit - 3].rstrip() + "..."
+
+
+def _read_text(path: str) -> str | None:
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            return fh.read()
+    except OSError:
+        return None
+
+
+def is_split_index(root: str) -> bool:
+    """True when the active index declares `format: split-v1`."""
+    path = sac_domains_path(root)
+    text = _read_text(path) if os.path.isfile(path) else None
+    return bool(text and _SPLIT_MARKER_RE.search(text))
+
+
+def _drawer_template(text: str, index_rel: str | None = None) -> str:
+    match = _DRAWER_TEMPLATE_RE.search(text)
+    if match is None or "{domain_id}" not in match.group(1):
+        raise DomainIndexError(
+            "domain_manifest_invalid",
+            "split-v1 manifest requires `sac_drawer: <path with {domain_id}>`.",
+            index=index_rel or sac_domains_index_rel_posix(),
+        )
+    return match.group(1)
+
+
+def sac_domains_index_rel_posix(root: str | None = None) -> str:
+    if root is not None:
+        return sac_domains_index_rel(root)
+    return _DOMAINS_REL.replace(os.sep, "/")
+
+
+def _parse_manifest_text(text: str, index_rel: str | None = None) -> tuple[str, list[dict[str, Any]]]:
+    idx = index_rel or sac_domains_index_rel_posix()
+    template = _drawer_template(text, index_rel=idx)
+    cards: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for number, raw in enumerate(text.splitlines(), 1):
+        line = raw.rstrip()
+        if not line or _MANIFEST_META_RE.match(line):
+            continue
+        row = _MANIFEST_ROW_RE.match(line)
+        if row is None:
+            raise DomainIndexError(
+                "domain_manifest_invalid",
+                f"manifest line {number} is not `domain_id | intent | files_count`.",
+                index=idx,
+                line=number,
+            )
+        domain_id = row.group(1)
+        if not _DOMAIN_ID_RE.fullmatch(domain_id) or domain_id in seen:
+            raise DomainIndexError(
+                "domain_manifest_invalid",
+                f"manifest line {number}: invalid or duplicate domain_id {domain_id!r}.",
+                index=idx,
+                line=number,
+            )
+        seen.add(domain_id)
+        cards.append(
+            {
+                "domain_id": domain_id,
+                "intent": row.group(2),
+                "files_count": int(row.group(3)),
+                "sac_drawer": template.replace("{domain_id}", domain_id),
+            }
+        )
+    return template, cards
+
+
+def parse_sac_manifest(root: str) -> list[dict[str, Any]]:
+    """Route L0 cards: domain_id/intent/files_count (+ sac_drawer when split).
+
+    Split index: reads only the compact manifest (no drawer I/O).
+    Monolith: derives the same cards from the full parse.
+    """
+    if is_split_index(root):
+        text = _read_text(sac_domains_path(root))
+        if text is None:
+            return []
+        return _parse_manifest_text(text, index_rel=sac_domains_index_rel(root))[1]
+    return [
+        {
+            "domain_id": d.get("domain_id"),
+            "intent": _intent_of(d),
+            "files_count": len(d.get("files") or []),
+        }
+        for d in parse_sac_domains(root)
+    ]
+
+
+def drawer_abs_path(root: str, card: dict[str, Any]) -> str:
+    return os.path.normpath(os.path.join(root, card["sac_drawer"]))
+
+
+def load_domain_drawer(
+    root: str, domain_id: str, card: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """Lazy-load exactly one drawer (split-v1). Raises DomainIndexError."""
+    if card is None:
+        card = next(
+            (c for c in parse_sac_manifest(root) if c["domain_id"].lower() == domain_id.strip().lower()),
+            None,
+        )
+    if card is None:
+        raise DomainIndexError(
+            "domain_not_found", f"domain_id not in manifest: {domain_id}", domain_id=domain_id
+        )
+    path = drawer_abs_path(root, card)
+    text = _read_text(path)
+    if text is None:
+        raise DomainIndexError(
+            "domain_drawer_missing",
+            f"drawer file missing or unreadable for domain_id={card['domain_id']}.",
+            domain_id=card["domain_id"],
+            drawer=card["sac_drawer"],
+        )
+    blocks = _parse_blocks(text.splitlines())
+    if len(blocks) != 1 or blocks[0].get("domain_id") != card["domain_id"]:
+        raise DomainIndexError(
+            "domain_drawer_invalid",
+            f"drawer must hold exactly one `## {card['domain_id']}` block.",
+            domain_id=card["domain_id"],
+            drawer=card["sac_drawer"],
+        )
+    return blocks[0]
+
+
+# SAC:ARCH: RULE - parse_sac_domains: MUST resolve standalone domains manifest before embedded fallback.
+def parse_sac_domains(root: str, *, tolerant: bool = False) -> list[dict[str, Any]]:
+    """Return onboarded domain blocks (excludes template / howto sections).
+
+    Split index: loads EVERY drawer (full-scan paths only: validate, membership
+    without domain_id). Use resolve_domain for single-domain operations.
+    `tolerant=True` skips broken manifest/drawers (validate reports them).
+    """
+    if is_split_index(root):
+        try:
+            cards = parse_sac_manifest(root)
+        except DomainIndexError:
+            if tolerant:
+                return []
+            raise
+        domains: list[dict[str, Any]] = []
+        for card in cards:
+            try:
+                domains.append(load_domain_drawer(root, card["domain_id"]))
+            except DomainIndexError:
+                if not tolerant:
+                    raise
+        return domains
+
+    path = sac_domains_path(root)
+    if not os.path.isfile(path):
+        return []
+    text = _read_text(path)
+    if text is None:
+        return []
+    try:
+        return _parse_blocks(text.splitlines())
+    except DomainIndexError:
+        if tolerant:
+            return []
+        raise
+
+
+# SAC:ARCH: RULE - resolve_domain: MUST resolve domains by stable id and fail on unknown ids.
+def resolve_domain(
+    root: str, domain_id: str, *, mode: str
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """(domain, error_payload) for one domain_id; split reads only its drawer."""
+    try:
+        cards = parse_sac_manifest(root)
+        card = find_domain(cards, domain_id)
+        if card is None:
+            return None, domain_not_found_error(cards, domain_id, mode=mode, root=root)
+        if "sac_drawer" in card:
+            return load_domain_drawer(root, domain_id, card), None
+        return find_domain(parse_sac_domains(root), domain_id), None
+    except DomainIndexError as exc:
+        return None, {**exc.payload, "mode": mode}
+
+
+def index_meta(root: str) -> dict[str, list[str]]:
+    """Raw values of each INDEX_META_KEYS line in the index preamble (a key may repeat: reported, not merged)."""
+    text = _read_text(sac_domains_path(root)) or ""
+    found: dict[str, list[str]] = {key: [] for key in INDEX_META_KEYS}
+    for line in text.splitlines():
+        if line.startswith("## "):
+            break
+        for key in INDEX_META_KEYS:
+            if line.startswith(f"{key}:"):
+                found[key].append(line[len(key) + 1 :].strip())
+    return found
+
+
+def parse_context_max_bytes(raw: str) -> int | None:
+    """Integer >= CONTEXT_MAX_BYTES_MIN, else None (caller reports the error)."""
+    try:
+        value = int(raw)
+    except ValueError:
+        return None
+    return value if value >= CONTEXT_MAX_BYTES_MIN else None
+
+
+def parse_ui_locale_path(raw: str) -> str | None:
+    """Single repo-relative POSIX locale file path with supported extension, else None."""
+    text = (raw or "").strip()
+    if not text or "," in text:
+        return None
+    rel = text.replace("\\", "/").strip("/")
+    if os.path.isabs(text) or text.startswith(("/", "\\")) or not rel or ".." in rel.split("/") or ":" in rel:
+        return None
+    if os.path.splitext(rel)[1].lower() not in UI_LOCALE_EXTS:
+        return None
+    return rel
+
+
+def ui_locale_rel(root: str) -> tuple[str | None, str | None]:
+    """Return (repo_relative_path | None, error_reason | None) from index `ui_locale:`."""
+    declared = index_meta(root)["ui_locale"]
+    if not declared:
+        return None, None
+    if len(declared) > 1:
+        return None, f"duplicate_ui_locale count={len(declared)}"
+    rel = parse_ui_locale_path(declared[0])
+    if rel is None:
+        return None, f"invalid_ui_locale value={declared[0]!r}"
+    if not os.path.isfile(os.path.join(root, rel)):
+        return None, f"missing_ui_locale path={rel}"
+    return rel, None
+
+
+def scan_ignore_entries(root: str) -> tuple[list[str], list[str]]:
+    """(valid repo-relative dirs, invalid raw entries) from `scan_ignore:`; only valid ones are applied."""
+    valid: list[str] = []
+    invalid: list[str] = []
+    for raw_line in index_meta(root)["scan_ignore"]:
+        line_valid, line_invalid = split_scan_ignore(raw_line)
+        valid += line_valid
+        invalid += line_invalid
+    return valid, invalid
+
+
+def split_scan_ignore(raw_line: str) -> tuple[list[str], list[str]]:
+    """One `scan_ignore:` value → (valid repo-relative dirs, invalid raw entries). Single rule for read and write."""
+    valid: list[str] = []
+    invalid: list[str] = []
+    for raw in (p.strip() for p in raw_line.split(",")):
+        if not raw:
+            continue
+        rel = raw.replace("\\", "/").strip("/")
+        if os.path.isabs(raw) or raw.startswith(("/", "\\")) or not rel or ".." in rel.split("/") or ":" in rel:
+            invalid.append(raw)
+        else:
+            valid.append(rel)
+    return valid, invalid
+
+
+def scan_ignore_keys(root: str) -> frozenset[str]:
+    """normalize_repo_path keys of the valid `scan_ignore:` dirs (what every walker prunes)."""
+    return frozenset(normalize_repo_path(rel) for rel in scan_ignore_entries(root)[0])
+
+
+# SAC:ARCH: RULE - is_scan_ignored: MUST apply scan_ignore entries identically across scan and validate.
+def is_scan_ignored(root: str, path: str, keys: frozenset[str]) -> bool:
+    """True when `path` (a directory under root) is one of the ignored dirs."""
+    if not keys:
+        return False
+    return normalize_repo_path(os.path.relpath(path, root)) in keys
+
+
+def check_domain_index(root: str) -> list[str]:
+    """Closed integrity findings for validate (manifest ↔ drawers, index settings). [] when sound."""
+    return _check_index_structure(root) + _check_index_meta(root)
+
+
+def _check_index_meta(root: str) -> list[str]:
+    index = sac_domains_index_rel_posix(root)
+    meta = index_meta(root)
+    problems = [
+        f"{index}:0: DOMAIN_INDEX_META_DUPLICATE key={key} count={len(values)}"
+        for key, values in meta.items()
+        if len(values) > 1
+    ]
+    for raw in meta["context_max_bytes"]:
+        if parse_context_max_bytes(raw) is None:
+            problems.append(
+                f"{index}:0: DOMAIN_INDEX_CONTEXT_LIMIT_INVALID value={raw!r} min={CONTEXT_MAX_BYTES_MIN}"
+            )
+    for raw in meta["ui_locale"]:
+        rel = parse_ui_locale_path(raw)
+        if rel is None:
+            problems.append(
+                f"{index}:0: DOMAIN_INDEX_UI_LOCALE_INVALID value={raw!r}"
+            )
+        elif not os.path.isfile(os.path.join(root, rel)):
+            problems.append(
+                f"{index}:0: DOMAIN_INDEX_UI_LOCALE_INVALID path={rel} reason=not_a_file"
+            )
+    valid, invalid = scan_ignore_entries(root)
+    problems += [f"{index}:0: DOMAIN_INDEX_SCAN_IGNORE_INVALID path={raw}" for raw in invalid]
+    problems += [
+        f"{index}:0: DOMAIN_INDEX_SCAN_IGNORE_INVALID path={rel} reason=not_a_directory"
+        for rel in valid
+        if not os.path.isdir(os.path.join(root, rel))
+    ]
+    keys = scan_ignore_keys(root)
+    if not keys:
+        return problems
+    try:
+        domains = parse_sac_domains(root)
+    except DomainIndexError:
+        return problems  # structure findings already report the unreadable index
+    problems += [
+        f"{index}:0: DOMAIN_INDEX_FILES_IGNORED domain={did} file={rel}" for did, rel in files_under(domains, keys)
+    ]
+    return problems
+
+
+def files_under(domains: list[dict[str, Any]], keys: frozenset[str]) -> list[tuple[str, str]]:
+    """(domain_id, file) for every `files:` entry inside one of the ignored dirs (normalize_repo_path keys)."""
+    out: list[tuple[str, str]] = []
+    for domain in domains:
+        for rel in domain.get("files") or []:
+            parts = normalize_repo_path(rel).split("/")
+            if any("/".join(parts[:i]) in keys for i in range(1, len(parts))):
+                out.append((domain["domain_id"], rel))
+    return out
+
+
+def _check_index_structure(root: str) -> list[str]:
+    """Manifest ↔ drawers integrity (split-v1) or monolith parse."""
+    index = sac_domains_index_rel_posix(root)
+    drawers_dir = os.path.dirname(sac_domains_path(root))
+    domains_dir = os.path.join(drawers_dir, "domains")
+    if not is_split_index(root):
+        leftovers = (
+            sorted(f for f in os.listdir(domains_dir) if f.endswith(".md"))
+            if os.path.isdir(domains_dir)
+            else []
+        )
+        if leftovers:
+            domains_rel = os.path.relpath(domains_dir, root).replace(os.sep, "/")
+            return [
+                f"{index}:0: DOMAIN_INDEX_AMBIGUOUS {domains_rel}/ has {len(leftovers)} "
+                "drawer(s) but the index lacks `format: split-v1`"
+            ]
+        try:
+            parse_sac_domains(root)
+        except DomainIndexError as exc:
+            return [f"{index}:0: DOMAIN_INDEX_DRAWER_INVALID {exc}"]
+        return []
+
+    problems: list[str] = []
+    try:
+        template, cards = _parse_manifest_text(_read_text(sac_domains_path(root)) or "", index_rel=index)
+    except DomainIndexError as exc:
+        return [f"{index}:0: DOMAIN_INDEX_MANIFEST_INVALID {exc}"]
+
+    expected: set[str] = set()
+    for card in cards:
+        did = card["domain_id"]
+        path = drawer_abs_path(root, card)
+        expected.add(os.path.normcase(path))
+        try:
+            drawer = load_domain_drawer(root, did)
+        except DomainIndexError as exc:
+            code = "DRAWER_MISSING" if exc.payload["code"] == "domain_drawer_missing" else "DRAWER_INVALID"
+            problems.append(f"{index}:0: DOMAIN_INDEX_{code} domain={did} drawer={card['sac_drawer']}")
+            continue
+        count = len(drawer.get("files") or [])
+        if count != card["files_count"]:
+            problems.append(
+                f"{index}:0: DOMAIN_INDEX_FILES_COUNT_MISMATCH domain={did} "
+                f"manifest={card['files_count']} drawer={count}"
+            )
+        if card["intent"] != truncate_intent(_intent_of(drawer)):
+            problems.append(f"{index}:0: DOMAIN_INDEX_INTENT_DRIFT domain={did}")
+
+    template_dir = os.path.dirname(
+        os.path.normpath(os.path.join(root, template.replace("{domain_id}", "x")))
+    )
+    if os.path.isdir(template_dir):
+        for name in sorted(os.listdir(template_dir)):
+            full = os.path.normcase(os.path.join(template_dir, name))
+            if name.endswith(".md") and full not in expected:
+                problems.append(f"{index}:0: DOMAIN_INDEX_DRAWER_ORPHAN file={name}")
+    return problems
+
+
+def render_manifest(domains: list[dict[str, Any]], drawer_template: str | None = None) -> str:
+    """Compact split-v1 manifest for the given full domain blocks."""
+    lines = [
+        "# SAC Domain Index",
+        "format: split-v1",
+        f"sac_drawer: {drawer_template or DRAWER_TEMPLATE}",
+        "> Route L0 only. Drawer = anchors/files/claims; open via get_sac_context(domain_id).",
+        "> domain_id | intent (<=50) | files_count",
+    ]
+    for d in domains:
+        lines.append(
+            f"{d['domain_id']} | {truncate_intent(_intent_of(d))} | {len(d.get('files') or [])}"
+        )
+    return "\n".join(lines) + "\n"
+
+
+def split_monolith_blocks(text: str) -> list[tuple[str, list[str]]]:
+    """Raw (domain_id, block_lines) for each onboarded domain in a monolith index."""
+    blocks: list[tuple[str, list[str]]] = []
+    current: list[str] | None = None
+    name = ""
+    for raw in text.splitlines():
+        header = _HEADER_RE.match(raw)
+        if header:
+            name = header.group(1).strip()
+            current = [raw] if name.lower() not in _SKIP_DOMAIN_IDS else None
+            if current is not None:
+                blocks.append((name, current))
+            continue
+        if current is not None:
+            current.append(raw)
+    cleaned: list[tuple[str, list[str]]] = []
+    for did, block in blocks:
+        while block and block[-1].strip() in {"", "---"}:
+            block.pop()
+        cleaned.append((did, block))
+    return cleaned
+
+
+def plan_split(root: str) -> tuple[str, dict[str, str]]:
+    """(manifest_text, {domain_id: drawer_text}) for a monolith index.
+
+    Each drawer is the verbatim domain block; it must re-parse to the identical
+    domain dict, otherwise the split is refused (no lossy migration).
+    """
+    index_rel = sac_domains_index_rel(root)
+    if is_split_index(root):
+        raise DomainIndexError("split_already_done", "index already declares format: split-v1.")
+    text = _read_text(sac_domains_path(root))
+    if text is None:
+        raise DomainIndexError("split_index_missing", f"{index_rel} not readable.")
+
+    domains = _parse_blocks(text.splitlines())
+    blocks = split_monolith_blocks(text)
+    ids = [d["domain_id"] for d in domains]
+    if not domains or ids != [b[0] for b in blocks]:
+        raise DomainIndexError("split_no_domains", "no onboarded domain blocks parsed from the monolith index.")
+    bad = [i for i in ids if not _DOMAIN_ID_RE.fullmatch(i)]
+    if bad or len(set(ids)) != len(ids):
+        raise DomainIndexError("split_invalid_ids", "domain_ids must be unique filesystem-safe tokens.", bad=bad)
+
+    drawers: dict[str, str] = {}
+    for (did, block), domain in zip(blocks, domains):
+        drawer_text = "\n".join(block) + "\n"
+        if _parse_blocks(drawer_text.splitlines()) != [domain]:
+            raise DomainIndexError("split_roundtrip_mismatch", f"drawer re-parse differs for {did}.", domain_id=did)
+        drawers[did] = drawer_text
+    return render_manifest(domains, drawer_template=drawer_template_for_root(root)), drawers
 
 
 def _parse_scenario_csv(raw: str) -> list[str]:
@@ -456,13 +905,12 @@ def _intent_of(domain: dict[str, Any]) -> str:
     return str(domain.get("intent") or domain.get("summary") or "").strip()
 
 
-def _compact_domain(domain: dict[str, Any]) -> dict[str, Any]:
-    """L0 catalog card — minimum fields only (COR-GATE-8)."""
-    files = list(domain.get("files") or [])
+def _compact_domain(card: dict[str, Any]) -> dict[str, Any]:
+    """L0 catalog card from parse_sac_manifest — minimum fields only (COR-GATE-8)."""
     return {
-        "domain_id": domain.get("domain_id"),
-        "summary": _intent_of(domain),
-        "files_count": len(files),
+        "domain_id": card.get("domain_id"),
+        "summary": _intent_of(card),
+        "files_count": card.get("files_count", 0),
     }
 
 
@@ -479,9 +927,11 @@ def _expanded_domain(domain: dict[str, Any]) -> dict[str, Any]:
         "on_edit": domain.get("on_edit")
         or "sac-execution-overlay + discover_sac + get_sac_constraints",
         "onboarded": domain.get("onboarded") or "",
-        "known_gaps": domain.get("known_gaps") or "",
+        "known_gaps": list(domain["known_gaps"]),
+        "directives": list(domain.get("directive_ids") or []),
         "files": files,
         "anchor_symbols": anchors,
+        "coverage_claims": capillarity_contract_from_domain(domain)["coverage_claims"],
     }
 
 
@@ -502,9 +952,9 @@ def find_domain(
 
 
 def domain_not_found_error(
-    domains: list[dict[str, Any]], domain_id: str, *, mode: str
+    domains: list[dict[str, Any]], domain_id: str, *, mode: str, root: str | None = None
 ) -> dict[str, Any]:
-    index_rel = _DOMAINS_REL.replace("\\", "/")
+    index_rel = sac_domains_index_rel(root) if root else _DOMAINS_REL.replace(os.sep, "/")
     return {
         "error": True,
         "code": "domain_not_found",
@@ -541,20 +991,17 @@ def list_sac_domains_payload(
     Default: module cards only — no files[] / full anchors (token economy).
     With domain_id: full files + anchors for that module only.
     """
-    manifest_path, err = resolve_domains_manifest(root)
-    if err is not None:
-        return err
-
-    domains = parse_sac_domains(root)
     wanted = (domain_id or "").strip()
-    index_rel = _DOMAINS_REL.replace("\\", "/")
+    index_format = SPLIT_FORMAT if is_split_index(root) else "monolith"
 
     if wanted:
-        match = find_domain(domains, wanted)
-        if match is None:
-            return domain_not_found_error(domains, wanted, mode="expand")
+        match, err = resolve_domain(root, wanted, mode="expand")
+        if err is not None:
+            return attach_gates_bypassed(err)
         return attach_gates_bypassed({
-            "index": index_rel,
+            "index": sac_domains_index_rel(root),
+            "index_format": index_format,
+            "index_warnings": sac_domains_index_warnings(root),
             "mode": "expand",
             "count": 1,
             "domains": [_expanded_domain(match)],
@@ -564,14 +1011,27 @@ def list_sac_domains_payload(
             ),
         })
 
-    compact = [_compact_domain(d) for d in domains]
+    try:
+        cards = parse_sac_manifest(root)
+    except DomainIndexError as exc:
+        return attach_gates_bypassed({**exc.payload, "mode": "catalog"})
+    compact = [_compact_domain(c) for c in cards]
     return attach_gates_bypassed({
-        "index": index_rel,
+        "index": sac_domains_index_rel(root),
+        "index_format": index_format,
+        "index_warnings": sac_domains_index_warnings(root),
         "mode": "catalog",
         "count": len(compact),
         "domains": compact,
         "pause_hint": PAUSE_HINT,
     })
+
+
+def _all_domains(root: str) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+    try:
+        return parse_sac_domains(root), None
+    except DomainIndexError as exc:
+        return [], exc.payload
 
 
 def domains_covering_filepath(
@@ -587,6 +1047,38 @@ def domains_covering_filepath(
     return hits
 
 
+# SAC:ARCH: RULE - route_payload: MUST route paths to domains deterministically and report unrouted paths explicitly.
+def route_payload(root: str, paths: list[str]) -> dict[str, Any]:
+    """File -> domain route: {path: [domain_id...]} from drawer files: only.
+
+    An empty list means the file has no SAC domain (kernel directives gate).
+    """
+    root_abs = os.path.abspath(root)
+    rels: list[str] = []
+    for raw in paths:
+        abs_path = os.path.abspath(raw if os.path.isabs(raw) else os.path.join(root_abs, raw))
+        try:
+            inside = os.path.commonpath([root_abs, abs_path]) == root_abs
+        except ValueError:
+            inside = False
+        if not inside:
+            return attach_gates_bypassed({
+                "error": True,
+                "code": "route_path_outside_root",
+                "message": "route --path must remain inside --root.",
+                "filepath": raw,
+            })
+        rels.append(relativize_under_root(root_abs, abs_path))
+    domains, index_err = _all_domains(root)
+    if index_err is not None:
+        return attach_gates_bypassed({**index_err, "mode": "route"})
+    return attach_gates_bypassed({
+        "mode": "route",
+        "index": sac_domains_index_rel(root),
+        "routes": {rel: domains_covering_filepath(domains, rel) for rel in rels},
+    })
+
+
 def filepath_membership_error(
     root: str,
     filepath: str,
@@ -600,23 +1092,21 @@ def filepath_membership_error(
     """
     if (os.environ.get("SAC_ALLOW_FILEPATH_OUTSIDE_DOMAINS") or "").strip() == "1":
         return None
-
-    manifest_path, err = resolve_domains_manifest(root)
-    if err is not None:
-        return err
-
-    domains = parse_sac_domains(root)
-    if not domains:
+    try:
+        cards = parse_sac_manifest(root)
+    except DomainIndexError as exc:
+        return exc.payload
+    if not cards:
         return None
 
+    index_rel = sac_domains_index_rel(root)
     candidate = relativize_under_root(root, filepath)
     wanted = (domain_id or "").strip()
-    index_rel = _DOMAINS_REL.replace("\\", "/")
 
     if wanted:
-        match = find_domain(domains, wanted)
-        if match is None:
-            return domain_not_found_error(domains, wanted, mode="verify")
+        match, err = resolve_domain(root, wanted, mode="verify")
+        if err is not None:
+            return err
         allowed = {
             normalize_repo_path(str(f)) for f in (match.get("files") or [])
         }
@@ -631,11 +1121,15 @@ def filepath_membership_error(
             ),
             "filepath": candidate,
             "domain_id": wanted,
-            "domains_hint": [d.get("domain_id") for d in domains],
+            "domains_hint": [d.get("domain_id") for d in cards],
             "pause_hint": PAUSE_HINT,
             "hint_tool": "list_sac_domains",
         }
 
+    # Lazy by design: only this path-without-domain lookup opens every drawer.
+    domains, index_err = _all_domains(root)
+    if index_err is not None:
+        return index_err
     hits = domains_covering_filepath(domains, candidate)
     if hits:
         return None
@@ -647,7 +1141,7 @@ def filepath_membership_error(
             "Pick a module via list_sac_domains, discover_sac, or onboard."
         ),
         "filepath": candidate,
-        "domains_hint": [d.get("domain_id") for d in domains],
+        "domains_hint": [d.get("domain_id") for d in cards],
         "pause_hint": PAUSE_HINT,
         "hint_tool": "list_sac_domains",
     }
@@ -666,24 +1160,26 @@ def resolve_hop1_scope_rels(
     if (os.environ.get("SAC_ALLOW_HOP1_FULL_SCAN") or "").strip() == "1":
         return None, None
 
-    manifest_path, err = resolve_domains_manifest(root)
-    if err is not None:
-        return None, err
-
-    domains = parse_sac_domains(root)
-    if not domains:
+    try:
+        cards = parse_sac_manifest(root)
+    except DomainIndexError as exc:
+        return None, exc.payload
+    if not cards:
         return None, None
 
     wanted = (domain_id or "").strip()
     if wanted:
-        match = find_domain(domains, wanted)
-        if match is None:
-            return None, domain_not_found_error(domains, wanted, mode="hop1")
+        match, err = resolve_domain(root, wanted, mode="hop1")
+        if err is not None:
+            return None, err
         return [str(f).replace("\\", "/") for f in (match.get("files") or [])], None
 
     if not filepath:
         return None, None
 
+    domains, index_err = _all_domains(root)
+    if index_err is not None:
+        return None, index_err
     candidate = relativize_under_root(root, filepath)
     hits = domains_covering_filepath(domains, candidate)
     if not hits:

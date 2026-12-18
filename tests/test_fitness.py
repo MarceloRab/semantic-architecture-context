@@ -1,3 +1,5 @@
+"""Canonical 0.2.0 tests for capillarity context fitness and requires_claim rules."""
+
 import os
 import sys
 import tempfile
@@ -31,7 +33,7 @@ class FitnessTest(unittest.TestCase):
 
 ## fixture
 - intent: Fitness fixture
-- onboarded: 2026-08-20
+- onboarded: 2026-12-18
 - drawer_file:
 - drawer_refs:
 - anchor_symbols: {', '.join(anchors)}
@@ -48,9 +50,9 @@ class FitnessTest(unittest.TestCase):
             return assess_domain_capillarity(root, "fixture")
 
     BASE_SOURCE = """
-        # SAC:ARCH: on=ssot - Core: MUST remain authoritative
+        # SAC:ARCH: RULE - Core: MUST remain authoritative
         class Core: pass
-        # SAC:REGR: on=core_regression - Guard: MUST remain covered; MUST verify: test_guard
+        # SAC:REGR: CRITICAL - Guard: MUST remain covered; MUST verify: test_guard
         class Guard: pass
     """
     BASE_CLAIMS = [
@@ -59,20 +61,30 @@ class FitnessTest(unittest.TestCase):
         "REGRESSION_GUARD | REGRESSION | REGR | Guard | src/domain.py",
     ]
 
-    def test_policy_selected_regr_without_claim_keeps_fit(self):
+    def test_supplementary_non_anchor_arch_without_claim_keeps_fit(self):
         payload = self.assess(
             self.BASE_SOURCE
-            + "\n# SAC:REGR: on=extra_regression - Extra: MUST remain covered; MUST verify: test_extra\nclass Extra: pass\n",
+            + "\n# SAC:ARCH: CONSTRAINT - HelperRule: MUST stay stateless\nclass HelperRule: pass\n",
             ["Core"],
             self.BASE_CLAIMS,
         )
         self.assertEqual("FIT", payload["fitness_status"])
         self.assertEqual(0, payload["uncontracted_context_tag_count"])
 
+    def test_unclaimed_regr_causes_over_select(self):
+        payload = self.assess(
+            self.BASE_SOURCE
+            + "\n# SAC:REGR: WARNING - Extra: MUST remain covered; MUST verify: test_extra\nclass Extra: pass\n",
+            ["Core"],
+            self.BASE_CLAIMS,
+        )
+        self.assertEqual("OVER_SELECT", payload["fitness_status"])
+        self.assertEqual(1, payload["uncontracted_context_tag_count"])
+
     def test_unclaimed_arch_selected_by_anchor_remains_over_select(self):
         payload = self.assess(
             self.BASE_SOURCE
-            + "\n# SAC:ARCH: on=boundary - ExtraArch: MUST remain bounded\nclass ExtraArch: pass\n",
+            + "\n# SAC:ARCH: RULE - ExtraArch: MUST remain bounded\nclass ExtraArch: pass\n",
             ["Core", "ExtraArch"],
             self.BASE_CLAIMS,
         )
@@ -87,15 +99,10 @@ class FitnessTest(unittest.TestCase):
         self.assertEqual("TOO_THIN", payload["fitness_status"])
         self.assertIn("REGRESSION:REGR", payload["missing_roles"])
 
-    def test_arch_claim_whose_symbol_is_not_anchor_remains_unfit(self):
+    def test_all_arch_tags_enter_context_regardless_of_anchor_list(self):
         payload = self.assess(self.BASE_SOURCE, [], self.BASE_CLAIMS)
-        self.assertEqual("UNFIT", payload["fitness_status"])
-        self.assertEqual(2, len(payload["context_unfit_claims"]))
-
-    def test_assess_reports_exact_arch_anchor_floor_and_excess(self):
-        payload = self.assess(self.BASE_SOURCE, ["Core", "Surplus"], self.BASE_CLAIMS)
-        self.assertEqual(["Core"], payload["anchor_floor_symbols"])
-        self.assertEqual(["Surplus"], payload["anchor_excess_symbols"])
+        self.assertEqual("FIT", payload["fitness_status"])
+        self.assertEqual([], payload["context_unfit_claims"])
 
 
 if __name__ == "__main__":

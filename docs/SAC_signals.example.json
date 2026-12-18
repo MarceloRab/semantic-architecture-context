@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "signals": {
+    "persistence": [
+      "\\.(?:insert|upsert|update|delete|set|add)\\(",
+      "\\b(?:transaction|runTransaction|batch)\\(",
+      "\\b(?:INSERT|UPDATE|DELETE)\\s"
+    ],
+    "shared_state": [
+      "\\bnotifyListeners\\(",
+      "\\bemit\\(",
+      "\\bstate\\s*=[^=]",
+      "\\bref\\.(?:read|invalidate)\\("
+    ],
+    "external_io": [
+      "\\b(?:supabase|FirebaseFirestore|FirebaseAuth|FirebaseFunctions)\\b",
+      "\\.(?:rpc|invoke|httpsCallable)\\(",
+      "\\b(?:http|dio)\\.(?:get|post|put|patch|delete)\\(",
+      "\\bfetch\\("
+    ],
+    "realtime": [
+      "\\.(?:channel|subscribe|onSnapshot|snapshots|stream)\\("
+    ],
+    "boundary": [
+      "\\bon(?:Call|Request|Schedule|Document\\w*)\\b"
+    ]
+  }
+}

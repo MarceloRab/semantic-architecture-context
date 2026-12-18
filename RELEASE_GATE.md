@@ -29,3 +29,12 @@ A tag pública final **`0.1.0`** está estritamente condicionada à execução, 
 
 2. **Conclusão do Release Candidate (`0.1.0-rc`)**:
    O RC atestou a infraestrutura pública e o protocolo MCP. O checklist acima registra a conclusão do Bloco 02 e autoriza a tag final somente no commit aprovado, sem mover ou recriar uma tag que já tenha sido publicada.
+
+---
+
+## Checklist de Liberação 0.2.0
+
+- [x] **Porte canônico e limpeza de compatibilidade**: 15 módulos `src/sac_*.py` + `src/__init__.py` portados sem código morto ou adaptador Python legado e com suporte prioritário `.sac/`. Evidência: `ast.parse` limpo em `src/*.py` e `python3 -B src/sac_scan.py --version` (`0.2.0`).
+- [x] **Paridade MCP (8 tools) e smoke suite**: `mcp/server.mjs` (8 tools), `mcp/conformance.json` (53 casos) e `mcp/smoke.mjs` (17 verificações incluindo `SAC:UI` e layout standalone `.sac/`) em `0.2.0`. Evidência: `npm --prefix mcp ci` e `node mcp/smoke.mjs` exit 0.
+- [x] **Skills, docs e instalador públicos**: 5 skills (`sac-context`, `sac-onboard`, `sac-execution-overlay`, `sac-delegate`, `project-directives`), documentação sanitizada (zero referências privadas ou adaptador Python legado), ADR-0002 e `install.py` atualizados. Evidência: `rg` de higiene zerado e teste idempotente de `install.py` em diretório temporário.
+- [x] **Gates de CI, testes e dogfooding**: `ci.yml` e `sac_guard.yml` atualizados com `repo-map`/`validate`/`diff-check`/`unittest`, suítes `tests/*.py` alinhadas ao contrato canônico `0.2.0` e dogfooding em `.sac/domains.md` validado. Evidência: `validate --root .`, `unittest`, `check_hygiene.py` e `check_version.py` exit 0.

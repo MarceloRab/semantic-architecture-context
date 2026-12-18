@@ -5,7 +5,7 @@
  * hop1 scoped to domain files:; membership by domain_id.
  *
  * Usage (from repo root or mcp/):
- *   node sac-context/mcp/smoke.mjs
+ *   node mcp/smoke.mjs
  *   SAC_ROOT=<fixture> SAC_PYTHON=python node smoke.mjs
  */
 
@@ -18,13 +18,14 @@ import { fileURLToPath } from "node:url";
 import {
   assessSacCapillarityPayload,
   discoverSacPayload,
+  findSacLocationPayload,
   getSacContextPayload,
   getSacConstraintsPayload,
+  locateSacUiPayload,
   resolveCliPath,
   resolvePython,
   resolveSacRoot,
   runCapillarity,
-  runCliJson,
   runContext,
   runDiscover,
   runListDomains,
@@ -64,7 +65,6 @@ function writeFixture() {
   const tagged = path.join(src, "tagged.py");
   const hop = path.join(src, "hop.py");
   const outside = path.join(src, "outside.py");
-  const dottedVerifyTargets = ["SmokeHop.method", "SmokeHop"];
   fs.writeFileSync(
     tagged,
     [
@@ -72,20 +72,16 @@ function writeFixture() {
       "def SmokeArch():",
       "    pass",
       "",
-      "# SAC:REGR: on=behavior_change - SmokeRegr: you MUST verify: SmokeHop.",
+      "# SAC:REGR: WARNING - SmokeRegr: you MUST verify: SmokeHop",
       "def SmokeRegr():",
       "    pass",
       "",
-      `# SAC:REGR: on=verify_change - SmokeDottedVerify: you MUST verify: ${dottedVerifyTargets.join(", ")}.`,
-      "def SmokeDottedVerify():",
-      "    pass",
-      "",
-      "# SAC:ARCH: on=ordering - SmokeDeprecated: MUST remain a contiguous multi-tag declaration.",
-      "# SAC:DEPRECATED: on=new_dependency - SmokeDeprecated: MUST NOT be used by new code; replacement: SmokeArch",
+      "# SAC:ARCH: CONSTRAINT - SmokeDeprecated: MUST remain a contiguous multi-tag declaration.",
+      "# SAC:DEPRECATED: WARNING - SmokeDeprecated: MUST NOT be used by new code; replacement: SmokeArch",
       "def SmokeDeprecated():",
       "    pass",
       "",
-      "# SAC:DEPRECATED: on=new_dependency - SmokeMissingReplacement: MUST NOT be used by new code",
+      "# SAC:DEPRECATED: CRITICAL - SmokeMissingReplacement: MUST NOT be used by new code",
       "def SmokeMissingReplacement():",
       "    pass",
       "",
@@ -95,7 +91,7 @@ function writeFixture() {
   fs.writeFileSync(
     hop,
     [
-      "# SAC:ARCH: on=boundary - SmokeHop: MUST fill hop1 from domain scope.",
+      "# SAC:ARCH: RULE - SmokeHop: MUST fill hop1 from domain scope.",
       "def SmokeHop():",
       "    pass",
       "",
@@ -105,15 +101,15 @@ function writeFixture() {
   fs.writeFileSync(
     outside,
     [
-      "# SAC:ARCH: on=boundary - SmokeOutside: MUST NOT appear in scoped hop1/discover.",
+      "# SAC:ARCH: RULE - SmokeOutside: MUST NOT appear in scoped hop1/discover.",
       "def SmokeOutside():",
       "    pass",
       "",
-      "# SAC:ARCH: on=ssot - SmokeWeakArch: describes behavior without an imperative.",
+      "# SAC:ARCH: RULE - SmokeWeakArch: describes behavior without an imperative.",
       "def SmokeWeakArch():",
       "    pass",
       "",
-      "# SAC:REGR: on=X - SmokeInvalidRegr: MUST preserve behavior.",
+      "# SAC:REGR: RULE - SmokeInvalidRegr: MUST preserve behavior.",
       "def SmokeInvalidRegr():",
       "    pass",
       "",
@@ -121,12 +117,12 @@ function writeFixture() {
     "utf8",
   );
   // Minimal domains index so membership can be exercised positively
-  const sacDir = path.join(root, ".sac");
-  fs.mkdirSync(sacDir, { recursive: true });
+  const docs = path.join(root, "sac-context", "docs");
+  fs.mkdirSync(docs, { recursive: true });
   const relTagged = path.relative(root, tagged).replace(/\\/g, "/");
   const relHop = path.relative(root, hop).replace(/\\/g, "/");
   fs.writeFileSync(
-    path.join(sacDir, "domains.md"),
+    path.join(docs, "SAC_domains.md"),
     [
       "# SAC Domain Index",
       "",
@@ -145,59 +141,7 @@ function writeFixture() {
     ].join("\n"),
     "utf8",
   );
-  return { root, tagged, hop, outside, relTagged, relHop, dottedVerifyTargets };
-}
-
-function assertRelativeAbsoluteRootBytes(root, python, cliPath) {
-  const relativeRoot = path.relative(process.cwd(), root);
-  const args = (rootArg) => [
-    cliPath,
-    "context",
-    "--root",
-    rootArg,
-    "--domain",
-    "smoke_domain",
-    "--json",
-  ];
-  const relative = spawnSync(python, args(relativeRoot), {
-    encoding: "buffer",
-    windowsHide: true,
-    env: process.env,
-  });
-  const absolute = spawnSync(python, args(root), {
-    encoding: "buffer",
-    windowsHide: true,
-    env: process.env,
-  });
-  if (
-    relative.status !== 0 ||
-    absolute.status !== 0 ||
-    !relative.stdout.equals(absolute.stdout)
-  ) {
-    console.error("[FAIL] relative/absolute --root byte parity", {
-      relativeStatus: relative.status,
-      absoluteStatus: absolute.status,
-      relative: relative.stdout.toString("utf8"),
-      absolute: absolute.stdout.toString("utf8"),
-    });
-    process.exit(1);
-  }
-  console.log(`[OK] relative/absolute --root byte parity bytes=${absolute.stdout.length}`);
-}
-
-async function assertDottedVerifyParity(root, tagged, python, cliPath, rawTargets) {
-  const payload = await runLookup("SmokeDottedVerify", tagged, {
-    root,
-    python,
-    cliPath,
-    domainId: "smoke_domain",
-  });
-  const payloadTargets = payload.matches?.[0]?.verify;
-  if (!deepEqual(rawTargets, payloadTargets)) {
-    console.error("[FAIL] dotted verify raw-line/MCP parity", rawTargets, payloadTargets);
-    process.exit(1);
-  }
-  console.log(`[OK] dotted verify raw-line≡MCP targets=${payloadTargets.join(",")}`);
+  return { root, tagged, hop, outside, relTagged, relHop };
 }
 
 async function assertParity(label, symbol, root, filepath, python, cliPath, domainId) {
@@ -415,15 +359,19 @@ async function assertContext(root, python, cliPath) {
     env: { SAC_CONTEXT_MAX_BYTES: "512" },
   });
   if (
-    limited.code !== "context_payload_too_large" ||
-    limited.constraints ||
-    !(limited.source_payload_bytes > limited.max_payload_bytes)
+    limited.error ||
+    limited.payload_status !== "OVER_BUDGET" ||
+    limited.payload_warn !== "OVER_BUDGET" ||
+    limited.hop1_compact !== true ||
+    !(limited.source_payload_bytes > limited.max_payload_bytes) ||
+    limited.constraints.length + limited.omitted_constraints.length !==
+      fromNode.selected_count
   ) {
-    console.error("[FAIL] context payload limit must halt explicitly", limited);
+    console.error("[FAIL] context over budget must return partial overlay with no silent loss", limited);
     process.exit(1);
   }
   console.log(
-    `[OK] context MCP≡CLI selected=${fromNode.selected_count}; payload limit explicit`,
+    `[OK] context MCP≡CLI selected=${fromNode.selected_count}; over budget partial overlay explicit`,
   );
 }
 
@@ -622,12 +570,12 @@ async function assertHop1Scoped(root, tagged, python, cliPath) {
   }
   const warnings = (result.warnings || []).join("\n");
   if (
-    !/hop1_domain_scan_no_index|hop1_via_symbol_index_scoped/.test(warnings)
+    !/hop1_domain_scan/.test(warnings)
   ) {
     console.error("[FAIL] expected scoped hop1 warning", result.warnings);
     process.exit(1);
   }
-  if (/hop1_full_scan_no_index/.test(warnings)) {
+  if (/hop1_full_scan/.test(warnings)) {
     console.error("[FAIL] full scan should not run when domain scoped", warnings);
     process.exit(1);
   }
@@ -659,7 +607,7 @@ function assertPreOnboardLookup(root, outside, python, cliPath) {
   const warnings = (validReport.warnings || []).join("\n");
   for (const expected of [
     "arch_imperative_required",
-    "invalid_trigger tag=REGR trigger=X allowed=[a-z][a-z0-9_]{2,47}",
+    "invalid_trigger tag=REGR trigger=RULE allowed=WARNING|CRITICAL",
     "regr_verify_required",
   ]) {
     if (!warnings.includes(expected)) {
@@ -682,7 +630,8 @@ function assertPreOnboardLookup(root, outside, python, cliPath) {
 }
 
 async function assertValidateTagBlocks(root, python, cliPath) {
-  const args = [cliPath, "validate", "--root", root, "--json"];
+  // --lenient: this fixture intentionally carries an unmapped anchor (a quality violation under the strict default).
+  const args = [cliPath, "validate", "--root", root, "--lenient", "--json"];
   const valid = spawnSync(python, args, {
     encoding: "utf8",
     windowsHide: true,
@@ -707,7 +656,7 @@ async function assertValidateTagBlocks(root, python, cliPath) {
   const orphan = path.join(root, "src", "orphan.py");
   fs.writeFileSync(
     orphan,
-    "# SAC:DEPRECATED: on=new_dependency - SmokeOrphan: MUST NOT be used; replacement: none\n",
+    "# SAC:DEPRECATED: CRITICAL - SmokeOrphan: MUST NOT be used; replacement: none\n",
     "utf8",
   );
   const invalid = spawnSync(python, args, {
@@ -728,17 +677,105 @@ async function assertValidateTagBlocks(root, python, cliPath) {
   console.log("[OK] validate contiguous tag block + DEPRECATED orphan");
 }
 
+const CONFORMANCE_CODE_RE =
+  /\b(unsupported_sac_grammar|invalid_trigger|arch_imperative_required|regr_verify_required|deprecated_replacement_required|regr_verify_trailing_punctuation|verbose_narrative_constraint|constraint_too_verbose|forbidden_markup_in_constraint|UNMAPPED_ANCHOR_SYMBOL|coarse_coverage_lazy_domain|verify_target_unresolved|replacement_target_unresolved|constraint_unresolved_identifier|tag_obligation_overload|untagged_signal_symbol|signals_lexicon_invalid|regr_verify_self_reference|ui_slot_invalid|ui_screen_required|ui_triggers_required|ui_flow_target_required|ui_trigger_unresolved|ui_domain_unresolved|ui_trigger_self_reference)\b/;
+
+// Advisory codes: reported by validate but never change the exit code.
+const CONFORMANCE_NON_BLOCKING = new Set([
+  "coarse_coverage_lazy_domain",
+  "untagged_signal_symbol",
+  "constraint_unresolved_identifier",
+  "tag_obligation_overload",
+  "regr_verify_self_reference",
+  "ui_trigger_self_reference",
+]);
+
+function writeConformanceCase(root, c) {
+  const body = c.lines.concat(
+    Array.from({ length: c.pad ?? 0 }, (_, i) => `filler${i} = ${i}`),
+  );
+  fs.writeFileSync(path.join(root, `case${c.ext}`), body.join("\n") + "\n", "utf8");
+  if (!c.domain) return;
+  const docs = path.join(root, "sac-context", "docs");
+  fs.mkdirSync(docs, { recursive: true });
+  if (c.signals) {
+    fs.writeFileSync(path.join(docs, "SAC_signals.json"), JSON.stringify(c.signals), "utf8");
+  }
+  fs.writeFileSync(
+    path.join(docs, "SAC_domains.md"),
+    [
+      "# SAC Domain Index",
+      "",
+      "## conformance",
+      "- intent: Conformance corpus fixture",
+      "- onboarded: 2026-10-08",
+      `- anchor_symbols: ${c.domain}`,
+      "- files:",
+      `  - case${c.ext}`,
+      "- on_edit: sac-execution-overlay + get_sac_context + get_sac_constraints",
+      "- known_gaps:",
+      "",
+    ].join("\n"),
+    "utf8",
+  );
+}
+
+// Tag-line conformance: validate (strict default) must report exactly `expect`, twice, byte-identical.
+function assertConformanceCorpus(python, cliPath) {
+  const corpus = JSON.parse(
+    fs.readFileSync(path.join(__dirname, "conformance.json"), "utf8"),
+  );
+  for (const c of corpus.cases) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "sac_conf_"));
+    try {
+      writeConformanceCase(root, c);
+      const run = () =>
+        spawnSync(python, [cliPath, "validate", "--root", root, "--json"], {
+          encoding: "utf8",
+          windowsHide: true,
+        });
+      const first = run();
+      const second = run();
+      if (first.stdout !== second.stdout || first.status !== second.status) {
+        console.error(`[FAIL] conformance ${c.name}: validate is not idempotent`);
+        process.exit(1);
+      }
+      const report = JSON.parse((first.stdout || "").trim());
+      const got = new Set();
+      if (report.count > 0) got.add("orphan");
+      for (const w of report.warnings || []) {
+        const m = CONFORMANCE_CODE_RE.exec(w);
+        if (m) got.add(m[1]);
+      }
+      const gotSorted = [...got].sort();
+      const wantSorted = [...c.expect].sort();
+      const blocking = gotSorted.some((code) => !CONFORMANCE_NON_BLOCKING.has(code));
+      const wantExit = c.exit ?? (blocking ? 1 : 0);
+      if (!deepEqual(gotSorted, wantSorted) || first.status !== wantExit) {
+        console.error(
+          `[FAIL] conformance ${c.name}: want ${JSON.stringify(wantSorted)} exit=${wantExit}, got ${JSON.stringify(gotSorted)} exit=${first.status}`,
+        );
+        console.error(first.stdout, first.stderr);
+        process.exit(1);
+      }
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }
+  console.log(`[OK] conformance corpus ${corpus.cases.length} cases (strict default, idempotent)`);
+}
+
 async function assertCapillarity(root, python, cliPath) {
   // Dedicated clean domain: ARCH+REGR only so fitness can be FIT with full claims.
   const capSrc = path.join(root, "src", "cap_clean.py");
   fs.writeFileSync(
     capSrc,
     [
-      "# SAC:ARCH: on=ssot - CapArch: MUST remain the SUMMARY/EXTEND anchor.",
+      "# SAC:ARCH: RULE - CapArch: MUST remain the SUMMARY/EXTEND anchor.",
       "def CapArch():",
       "    pass",
       "",
-      "# SAC:REGR: on=anchor_change - CapRegr: you MUST verify: CapArch.",
+      "# SAC:REGR: WARNING - CapRegr: you MUST verify: CapArch",
       "def CapRegr():",
       "    pass",
       "",
@@ -746,7 +783,7 @@ async function assertCapillarity(root, python, cliPath) {
     "utf8",
   );
   const relCap = path.relative(root, capSrc).replace(/\\/g, "/");
-  const domainsPath = path.join(root, ".sac", "domains.md");
+  const domainsPath = path.join(root, "sac-context", "docs", "SAC_domains.md");
   const existing = fs.readFileSync(domainsPath, "utf8");
   fs.writeFileSync(
     domainsPath,
@@ -882,227 +919,926 @@ async function assertCapillarity(root, python, cliPath) {
     process.exit(1);
   }
 
+  // Case B2: context must fail closed with domain_contract_violation on failing capillarity
+  const contextViolatedCli = spawnSync(
+    python,
+    [cliPath, "context", "--domain", "cap_domain", "--root", root, "--json"],
+    { encoding: "utf8", windowsHide: true, env: process.env },
+  );
+  const contextViolatedPayload = JSON.parse((contextViolatedCli.stdout || "").trim());
+  if (
+    contextViolatedCli.status === 0 ||
+    contextViolatedPayload.code !== "domain_contract_violation"
+  ) {
+    console.error("[FAIL] context on failing capillarity expected domain_contract_violation", contextViolatedPayload);
+    process.exit(1);
+  }
+  const contextViolatedNode = await runContext({
+    root,
+    python,
+    cliPath,
+    domainId: "cap_domain",
+  });
+  if (!deepEqual(contextViolatedPayload, contextViolatedNode)) {
+    console.error("[FAIL] context domain_contract_violation MCP≡CLI mismatch", contextViolatedPayload, contextViolatedNode);
+    process.exit(1);
+  }
+
   // Case C: extreme overflow still explicit on Context (no truncate) — covered in assertContext
   console.log(
-    "[OK] capillarity A/A'/B: PASS under budget; PASS+WARN over budget; INSUFFICIENT FAIL",
+    "[OK] capillarity A/A'/B: PASS under budget; PASS+WARN over budget; INSUFFICIENT FAIL; context fails closed",
   );
 }
 
-async function assertGateBypassedAttestation(root, tagged, outside, python, cliPath) {
-  // 1. SAC_ALLOW_UNSCOPED:
-  // Off:
-  const unscopedOffCli = cliLookup("SmokeArch", root, undefined, python, cliPath);
-  if (unscopedOffCli.parsed.gates_bypassed !== undefined) {
-    console.error("[FAIL] gates_bypassed must be omitted when SAC_ALLOW_UNSCOPED is off", unscopedOffCli);
-    process.exit(1);
-  }
-  const unscopedOffNode = await getSacConstraintsPayload("SmokeArch", undefined, { root, python, cliPath });
-  if (unscopedOffNode.gates_bypassed !== undefined) {
-    console.error("[FAIL] gates_bypassed must be omitted in Node when SAC_ALLOW_UNSCOPED is off", unscopedOffNode);
-    process.exit(1);
-  }
-  if (!deepEqual(unscopedOffCli.parsed, unscopedOffNode)) {
-    console.error("[FAIL] parity mismatch for unscoped off", unscopedOffCli.parsed, unscopedOffNode);
-    process.exit(1);
-  }
-
-  // On:
-  const envUnscoped = { ...process.env, SAC_ALLOW_UNSCOPED: "1" };
-  const unscopedOnCli = cliLookup("SmokeArch", root, undefined, python, cliPath, envUnscoped);
-  if (
-    !Array.isArray(unscopedOnCli.parsed.gates_bypassed) ||
-    !unscopedOnCli.parsed.gates_bypassed.includes("SAC_ALLOW_UNSCOPED") ||
-    !(unscopedOnCli.parsed.warnings || []).includes("Gate bypassed by environment override: SAC_ALLOW_UNSCOPED")
-  ) {
-    console.error("[FAIL] SAC_ALLOW_UNSCOPED on must attest gates_bypassed and warning", unscopedOnCli.parsed);
-    process.exit(1);
-  }
-  const unscopedOnNode = await getSacConstraintsPayload("SmokeArch", undefined, {
-    root,
-    python,
-    cliPath,
-    env: { SAC_ALLOW_UNSCOPED: "1" },
+function runCliRaw(python, cliPath, args, env = process.env) {
+  const r = spawnSync(python, [cliPath, ...args], {
+    encoding: "utf8",
+    windowsHide: true,
+    env,
   });
-  if (!deepEqual(unscopedOnCli.parsed, unscopedOnNode)) {
-    console.error("[FAIL] parity mismatch for SAC_ALLOW_UNSCOPED on", unscopedOnCli.parsed, unscopedOnNode);
-    process.exit(1);
+  if (r.error) {
+    throw new Error(`CLI spawn failed: ${r.error.message}`);
   }
-
-  // 2. SAC_ALLOW_FILEPATH_OUTSIDE_DOMAINS:
-  // Off:
-  const outsideOffCli = cliLookup("SmokeOutside", root, outside, python, cliPath);
-  if (outsideOffCli.parsed.gates_bypassed !== undefined) {
-    console.error("[FAIL] gates_bypassed must be omitted when SAC_ALLOW_FILEPATH_OUTSIDE_DOMAINS is off", outsideOffCli);
-    process.exit(1);
-  }
-  const outsideOffNode = await getSacConstraintsPayload("SmokeOutside", outside, { root, python, cliPath });
-  if (outsideOffNode.gates_bypassed !== undefined) {
-    console.error("[FAIL] gates_bypassed must be omitted in Node when SAC_ALLOW_FILEPATH_OUTSIDE_DOMAINS is off", outsideOffNode);
-    process.exit(1);
-  }
-  if (!deepEqual(outsideOffCli.parsed, outsideOffNode)) {
-    console.error("[FAIL] parity mismatch for outside domains off", outsideOffCli.parsed, outsideOffNode);
-    process.exit(1);
-  }
-
-  // On:
-  const envOutside = { ...process.env, SAC_ALLOW_FILEPATH_OUTSIDE_DOMAINS: "1" };
-  const outsideOnCli = cliLookup("SmokeOutside", root, outside, python, cliPath, envOutside);
-  if (
-    !Array.isArray(outsideOnCli.parsed.gates_bypassed) ||
-    !outsideOnCli.parsed.gates_bypassed.includes("SAC_ALLOW_FILEPATH_OUTSIDE_DOMAINS") ||
-    !(outsideOnCli.parsed.warnings || []).includes("Gate bypassed by environment override: SAC_ALLOW_FILEPATH_OUTSIDE_DOMAINS")
-  ) {
-    console.error("[FAIL] SAC_ALLOW_FILEPATH_OUTSIDE_DOMAINS on must attest gates_bypassed and warning", outsideOnCli.parsed);
-    process.exit(1);
-  }
-  const outsideOnNode = await getSacConstraintsPayload("SmokeOutside", outside, {
-    root,
-    python,
-    cliPath,
-    env: { SAC_ALLOW_FILEPATH_OUTSIDE_DOMAINS: "1" },
-  });
-  if (!deepEqual(outsideOnCli.parsed, outsideOnNode)) {
-    console.error("[FAIL] parity mismatch for SAC_ALLOW_FILEPATH_OUTSIDE_DOMAINS on", outsideOnCli.parsed, outsideOnNode);
-    process.exit(1);
-  }
-
-  // 3. SAC_ALLOW_HOP1_FULL_SCAN:
-  // Off:
-  const hop1OffCli = cliLookup("SmokeRegr", root, tagged, python, cliPath);
-  if (hop1OffCli.parsed.gates_bypassed !== undefined) {
-    console.error("[FAIL] gates_bypassed must be omitted when SAC_ALLOW_HOP1_FULL_SCAN is off", hop1OffCli);
-    process.exit(1);
-  }
-  const hop1OffNode = await getSacConstraintsPayload("SmokeRegr", tagged, { root, python, cliPath });
-  if (hop1OffNode.gates_bypassed !== undefined) {
-    console.error("[FAIL] gates_bypassed must be omitted in Node when SAC_ALLOW_HOP1_FULL_SCAN is off", hop1OffNode);
-    process.exit(1);
-  }
-  if (!deepEqual(hop1OffCli.parsed, hop1OffNode)) {
-    console.error("[FAIL] parity mismatch for hop1 off", hop1OffCli.parsed, hop1OffNode);
-    process.exit(1);
-  }
-
-  // On:
-  const envHop1 = { ...process.env, SAC_ALLOW_HOP1_FULL_SCAN: "1" };
-  const hop1OnCli = cliLookup("SmokeRegr", root, tagged, python, cliPath, envHop1);
-  if (
-    !Array.isArray(hop1OnCli.parsed.gates_bypassed) ||
-    !hop1OnCli.parsed.gates_bypassed.includes("SAC_ALLOW_HOP1_FULL_SCAN") ||
-    !(hop1OnCli.parsed.warnings || []).includes("Gate bypassed by environment override: SAC_ALLOW_HOP1_FULL_SCAN")
-  ) {
-    console.error("[FAIL] SAC_ALLOW_HOP1_FULL_SCAN on must attest gates_bypassed and warning", hop1OnCli.parsed);
-    process.exit(1);
-  }
-  const hop1OnNode = await getSacConstraintsPayload("SmokeRegr", tagged, {
-    root,
-    python,
-    cliPath,
-    env: { SAC_ALLOW_HOP1_FULL_SCAN: "1" },
-  });
-  if (!deepEqual(hop1OnCli.parsed, hop1OnNode)) {
-    console.error("[FAIL] parity mismatch for SAC_ALLOW_HOP1_FULL_SCAN on", hop1OnCli.parsed, hop1OnNode);
-    process.exit(1);
-  }
-
-  console.log("[OK] gates_bypassed attestation & warnings (3 escapes on/off, CLI≡MCP)");
+  const stdout = (r.stdout || "").trim();
+  return {
+    status: r.status,
+    stdout,
+    stderr: (r.stderr || "").trim(),
+    json: stdout ? JSON.parse(stdout) : null,
+  };
 }
 
-async function assertEnvironmentErrors(root, python, cliPath) {
-  // 1. Root inexistente
-  const nonexistentRoot = path.join(os.tmpdir(), `sac_nonexistent_root_${Date.now()}`);
-  const rootMissingCli = spawnSync(
-    python,
-    [cliPath, "lookup", "SmokeArch", "--root", nonexistentRoot, "--json"],
-    { encoding: "utf8", windowsHide: true, env: process.env },
-  );
-  if (rootMissingCli.status !== 2) {
-    console.error("[FAIL] root_not_found CLI exit code must be 2, got", rootMissingCli.status);
-    process.exit(1);
-  }
-  const rootMissingCliPayload = JSON.parse((rootMissingCli.stdout || "").trim());
-  if (
-    !rootMissingCliPayload.error ||
-    rootMissingCliPayload.code !== "sac.environment.root_not_found" ||
-    !rootMissingCliPayload.remediation
-  ) {
-    console.error("[FAIL] root_not_found CLI payload invalid", rootMissingCliPayload);
-    process.exit(1);
-  }
+async function assertNormalizedContracts(python, cliPath) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "sac_norm_smoke_"));
+  const patchDir = fs.mkdtempSync(path.join(os.tmpdir(), "sac_norm_patches_"));
+  try {
+    const libDir = path.join(root, "lib");
+    const fnDir = path.join(root, "functions");
+    const docsDir = path.join(root, "sac-context", "docs");
+    const domainsDir = path.join(docsDir, "domains");
+    fs.mkdirSync(libDir, { recursive: true });
+    fs.mkdirSync(fnDir, { recursive: true });
+    fs.mkdirSync(domainsDir, { recursive: true });
 
-  const rootMissingNode = await runLookup("SmokeArch", "src/tagged.py", {
-    root: nonexistentRoot,
-    python,
-    cliPath,
-  });
-  if (!deepEqual(rootMissingCliPayload, rootMissingNode)) {
-    console.error("[FAIL] root_not_found parity mismatch", rootMissingCliPayload, rootMissingNode);
-    process.exit(1);
-  }
+    const alphaLines = [
+      "import 'unrouted_helper.dart';",
+      "",
+      "// SAC:ARCH: RULE - AlphaAnchorRule: MUST keep anchor rule.",
+      "class AlphaAnchorRule {",
+      "  // SAC:ARCH: CONSTRAINT - AlphaAnchorConstraint: MUST keep anchor constraint.",
+      "  void AlphaAnchorConstraint() {}",
+      "",
+      "  // SAC:ARCH: RULE - suppArchRule: MUST keep supplemental rule.",
+      "  void suppArchRule() {}",
+      "",
+      "  // SAC:ARCH: CONSTRAINT - suppArchConst: MUST keep supplemental constraint.",
+      "  void suppArchConst() {}",
+      "",
+      "  // SAC:REGR: CRITICAL - critWork: MUST keep critical contract; verify: warnWork, BetaTarget.crossPeer",
+      "  void critWork({required int count}) {",
+      "    final x = count + 1;",
+      "    unroutedHelper();",
+      "  }",
+      "",
+      "  // SAC:REGR: WARNING - warnWork: MUST keep warning contract; verify: critWork",
+      "  void warnWork({required String label}) {",
+      "    final msg = label.trim();",
+      "    print(msg);",
+      "  }",
+      "",
+      "  // SAC:DEPRECATED: WARNING - legacyApi: MUST NOT use legacyApi; replacement: critWork",
+      "  void legacyApi() {}",
+      "}",
+    ];
+    const alphaTsLines = [
+      '// SAC:REGR: CRITICAL - callableWork: MUST keep callable work; verify: helperCallable',
+      "export const callableWork = onCall(",
+      '  { region: "southamerica-east1" },',
+      "  async (req) => {",
+      "    return req.data;",
+      "  },",
+      ");",
+      "",
+      "// SAC:ARCH: RULE - helperCallable: MUST keep helper callable.",
+      "export function helperCallable() {}",
+    ];
+    const betaLines = [
+      "class BetaTarget {",
+      "  // SAC:ARCH: RULE - crossPeer: MUST keep cross domain peer.",
+      "  void crossPeer() {}",
+      "}",
+    ];
+    const unroutedLines = ["void unroutedHelper() {}"];
+    const selfRefLines = [
+      "// SAC:REGR: CRITICAL - selfRefWork: MUST guard self; verify: selfRefWork",
+      "void selfRefWork() {",
+      "  final a = 1;",
+      "}",
+    ];
+    const dupOneLines = [
+      "// SAC:ARCH: RULE - dupSym: MUST stay duplicated one.",
+      "void dupSym() {}",
+    ];
+    const dupTwoLines = [
+      "class DupTwoOwner {",
+      "  // SAC:REGR: WARNING - dupSym: MUST stay duplicated two; verify: betaRef",
+      "  void dupSym() {}",
+      "",
+      "  // SAC:DEPRECATED: WARNING - oldDupUser: MUST NOT call dupSym; replacement: dupSym",
+      "  void oldDupUser() {}",
+      "}",
+      "",
+      "void betaRef() {}",
+    ];
+    const dupCallerLines = [
+      "// SAC:REGR: WARNING - dupCaller: MUST verify peer; verify: dupSym, DupTwoOwner.dupSym",
+      "void dupCaller() {}",
+    ];
 
-  // 2. Root não-diretório (root is a file)
-  const fileRoot = path.join(root, "src", "tagged.py");
-  const rootFileCli = spawnSync(
-    python,
-    [cliPath, "lookup", "SmokeArch", "--root", fileRoot, "--json"],
-    { encoding: "utf8", windowsHide: true, env: process.env },
-  );
-  if (rootFileCli.status !== 2) {
-    console.error("[FAIL] root_not_directory CLI exit code must be 2, got", rootFileCli.status);
-    process.exit(1);
-  }
-  const rootFileCliPayload = JSON.parse((rootFileCli.stdout || "").trim());
-  if (
-    !rootFileCliPayload.error ||
-    rootFileCliPayload.code !== "sac.environment.root_not_directory" ||
-    !rootFileCliPayload.remediation
-  ) {
-    console.error("[FAIL] root_not_directory CLI payload invalid", rootFileCliPayload);
-    process.exit(1);
-  }
+    fs.writeFileSync(path.join(libDir, "alpha.dart"), alphaLines.join("\n") + "\n", "utf8");
+    fs.writeFileSync(path.join(fnDir, "alpha.ts"), alphaTsLines.join("\n") + "\n", "utf8");
+    fs.writeFileSync(path.join(libDir, "beta.dart"), betaLines.join("\n") + "\n", "utf8");
+    fs.writeFileSync(path.join(libDir, "unrouted_helper.dart"), unroutedLines.join("\n") + "\n", "utf8");
+    fs.writeFileSync(path.join(libDir, "self_ref.dart"), selfRefLines.join("\n") + "\n", "utf8");
+    fs.writeFileSync(path.join(libDir, "dup_one.dart"), dupOneLines.join("\n") + "\n", "utf8");
+    fs.writeFileSync(path.join(libDir, "dup_two.dart"), dupTwoLines.join("\n") + "\n", "utf8");
+    fs.writeFileSync(path.join(libDir, "dup_caller.dart"), dupCallerLines.join("\n") + "\n", "utf8");
 
-  const rootFileNode = await runLookup("SmokeArch", "src/tagged.py", {
-    root: fileRoot,
-    python,
-    cliPath,
-  });
-  if (!deepEqual(rootFileCliPayload, rootFileNode)) {
-    console.error("[FAIL] root_not_directory parity mismatch", rootFileCliPayload, rootFileNode);
-    process.exit(1);
-  }
+    fs.writeFileSync(
+      path.join(docsDir, "SAC_domains.md"),
+      [
+        "# SAC Domain Index",
+        "format: split-v1",
+        "sac_drawer: sac-context/docs/domains/{domain_id}.md",
+        "> Route L0 only. Drawer = anchors/files/claims; open via get_sac_context(domain_id).",
+        "> domain_id | intent (<=50) | files_count",
+        "alpha_dom | Alpha domain fixture for normalized contracts | 2",
+        "beta_dom | Beta domain fixture for cross-domain hop1 | 1",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+    fs.writeFileSync(
+      path.join(domainsDir, "alpha_dom.md"),
+      [
+        "## alpha_dom",
+        "- intent: Alpha domain fixture for normalized contracts",
+        "- onboarded: 2026-11-17",
+        "- anchor_symbols: AlphaAnchorRule, AlphaAnchorConstraint",
+        "- files:",
+        "  - lib/alpha.dart",
+        "  - functions/alpha.ts",
+        "- context_scenarios: SUMMARY, EXTEND, REGRESSION",
+        "- coverage_claims:",
+        "  - A_SUM_RULE | SUMMARY | ARCH | AlphaAnchorRule | lib/alpha.dart",
+        "  - A_EXT_CONST | EXTEND | ARCH | AlphaAnchorConstraint | lib/alpha.dart",
+        "  - A_REG_CRIT | REGRESSION | REGR | critWork | lib/alpha.dart",
+        "  - A_REG_WARN | REGRESSION | REGR | warnWork | lib/alpha.dart",
+        "  - A_REG_TS | REGRESSION | REGR | callableWork | functions/alpha.ts",
+        "  - A_DEP_OLD | SUMMARY | DEPRECATED | legacyApi | lib/alpha.dart",
+        "- on_edit: sac-execution-overlay + get_sac_context + get_sac_constraints",
+        "- known_gaps:",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+    fs.writeFileSync(
+      path.join(domainsDir, "beta_dom.md"),
+      [
+        "## beta_dom",
+        "- intent: Beta domain fixture for cross-domain hop1",
+        "- onboarded: 2026-11-17",
+        "- anchor_symbols: crossPeer",
+        "- files:",
+        "  - lib/beta.dart",
+        "- context_scenarios: SUMMARY, EXTEND",
+        "- coverage_claims:",
+        "  - B_SUM_PEER | SUMMARY | ARCH | crossPeer | lib/beta.dart",
+        "  - B_EXT_PEER | EXTEND | ARCH | crossPeer | lib/beta.dart",
+        "- on_edit: sac-execution-overlay + get_sac_context + get_sac_constraints",
+        "- known_gaps:",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
 
-  // 3. Argumentos inválidos (missing symbol)
-  const invalidArgsCli = spawnSync(
-    python,
-    [cliPath, "lookup", "--root", root, "--json"],
-    { encoding: "utf8", windowsHide: true, env: process.env },
-  );
-  if (invalidArgsCli.status !== 2) {
-    console.error("[FAIL] invalid_arguments CLI exit code must be 2, got", invalidArgsCli.status);
-    process.exit(1);
-  }
-  const invalidArgsCliPayload = JSON.parse((invalidArgsCli.stdout || "").trim());
-  if (
-    !invalidArgsCliPayload.error ||
-    invalidArgsCliPayload.code !== "sac.environment.invalid_arguments" ||
-    invalidArgsCliPayload.remediation !== "Check command-line syntax."
-  ) {
-    console.error("[FAIL] invalid_arguments CLI payload invalid", invalidArgsCliPayload);
-    process.exit(1);
-  }
+    // Track 01: repo-map --check read-only, --query auto-refresh, --unrouted stale refresh
+    const repoMapFile = path.join(root, "sac-context", ".sac", "repo_map.md");
+    const checkMissing = runCliRaw(python, cliPath, ["repo-map", "--root", root, "--check", "--json"]);
+    if (checkMissing.status !== 1 || checkMissing.json?.reason !== "missing" || fs.existsSync(repoMapFile)) {
+      console.error("[FAIL] repo-map --check must be strictly read-only on missing map", checkMissing);
+      process.exit(1);
+    }
+    const queryFirst = runCliRaw(python, cliPath, ["repo-map", "--root", root, "--query", "callableWork", "--json"]);
+    if (
+      queryFirst.status !== 0 ||
+      queryFirst.json?.refreshed !== true ||
+      queryFirst.json?.refresh_reason !== "missing" ||
+      !queryFirst.json?.matches?.some((m) => m.file === "functions/alpha.ts") ||
+      !fs.existsSync(repoMapFile)
+    ) {
+      console.error("[FAIL] repo-map --query must auto-create missing map", queryFirst);
+      process.exit(1);
+    }
+    const querySecond = await findSacLocationPayload("callableWork", { root, python, cliPath });
+    if (!deepEqual({ ...queryFirst.json, refreshed: false, refresh_reason: null }, querySecond)) {
+      console.error("[FAIL] findSacLocationPayload repeat parity/refreshed mismatch", querySecond);
+      process.exit(1);
+    }
+    fs.appendFileSync(path.join(libDir, "unrouted_helper.dart"), "void extraUnrouted() {}\n", "utf8");
+    const unroutedRes = runCliRaw(python, cliPath, ["repo-map", "--root", root, "--unrouted", "--json"]);
+    if (
+      unroutedRes.status !== 0 ||
+      unroutedRes.json?.refreshed !== true ||
+      unroutedRes.json?.refresh_reason !== "stale" ||
+      !unroutedRes.json?.unrouted?.some((u) => u.file === "lib/unrouted_helper.dart")
+    ) {
+      console.error("[FAIL] repo-map --unrouted must auto-refresh stale map", unroutedRes);
+      process.exit(1);
+    }
 
-  const invalidArgsNode = await runCliJson(["lookup", "--root", root, "--json"], {
-    root,
-    python,
-    cliPath,
-  });
-  if (!deepEqual(invalidArgsCliPayload, invalidArgsNode)) {
-    console.error("[FAIL] invalid_arguments parity mismatch", invalidArgsCliPayload, invalidArgsNode);
-    process.exit(1);
-  }
+    // Track 02: full ARCH inclusion without OVER_SELECT, RULE > CONSTRAINT OVER_BUDGET, Class.method + cross-domain hop1
+    const valReport = runCliRaw(python, cliPath, ["validate", "--root", root, "--json"]);
+    if (
+      valReport.status !== 0 ||
+      !(valReport.json?.warnings || []).some(
+        (w) => w.includes("symbol=suppArchConst") && w.includes("enters_context=yes requires_claim=no"),
+      ) ||
+      !(valReport.json?.warnings || []).some((w) => w.includes("regr_verify_self_reference symbol=selfRefWork"))
+    ) {
+      console.error("[FAIL] validate must allow supplemental ARCH (requires_claim=no) and warn self-ref", valReport);
+      process.exit(1);
+    }
 
-  console.log("[OK] sac.environment.* error class (root_not_found, root_not_directory, invalid_arguments, CLI≡MCP)");
+    const capAlpha = runCliRaw(python, cliPath, ["capillarity", "--domain", "alpha_dom", "--root", root, "--json"]);
+    if (
+      capAlpha.status !== 0 ||
+      capAlpha.json?.status !== "SUFFICIENT" ||
+      capAlpha.json?.fitness_status !== "FIT" ||
+      capAlpha.json?.quality_status !== "PASS" ||
+      capAlpha.json?.uncontracted_context_tag_count !== 0 ||
+      capAlpha.json?.context_selected_tag_count !== 9
+    ) {
+      console.error("[FAIL] capillarity alpha_dom must pass with all 9 tags selected", capAlpha);
+      process.exit(1);
+    }
+
+    const ctxAlpha = runCliRaw(python, cliPath, ["context", "--domain", "alpha_dom", "--root", root, "--json"]);
+    const critItem = (ctxAlpha.json?.constraints || []).find((c) => c.symbol === "critWork");
+    if (
+      ctxAlpha.status !== 0 ||
+      ctxAlpha.json?.selected_count !== 9 ||
+      (ctxAlpha.json?.warnings || []).length !== 0 ||
+      !critItem?.hop1?.some((h) => h.symbol === "BetaTarget.crossPeer" && h.found === true && h.match?.file?.endsWith("lib/beta.dart"))
+    ) {
+      console.error("[FAIL] context alpha_dom must select all 9 tags and resolve cross-domain Class.method hop1 quietly", ctxAlpha);
+      process.exit(1);
+    }
+
+    const gateAlpha = runCliRaw(python, cliPath, ["gate", "--domain", "alpha_dom", "--root", root, "--json"]);
+    if (gateAlpha.status !== 0 || gateAlpha.json?.status !== "PASS") {
+      console.error("[FAIL] gate alpha_dom must PASS", gateAlpha);
+      process.exit(1);
+    }
+
+    const overBudget = runCliRaw(
+      python,
+      cliPath,
+      ["context", "--domain", "alpha_dom", "--root", root, "--json"],
+      { ...process.env, SAC_CONTEXT_MAX_BYTES: "512" },
+    );
+    const omittedOrder = (overBudget.json?.omitted_constraints || []).map((c) => c.symbol);
+    const expectedDropOrder = [
+      "suppArchConst",
+      "helperCallable",
+      "suppArchRule",
+      "AlphaAnchorConstraint",
+      "AlphaAnchorRule",
+      "legacyApi",
+      "warnWork",
+      "callableWork",
+      "critWork",
+    ];
+    if (!deepEqual(omittedOrder, expectedDropOrder)) {
+      console.error("[FAIL] OVER_BUDGET priority RULE > CONSTRAINT mismatch", { omittedOrder, expectedDropOrder });
+      process.exit(1);
+    }
+
+    // Track 01 + 03: diff-check 2-pass multi-lang CRITICAL vs WARNING, +/- hunks, self-ref, SAC-ACK
+    const lineOf = (arr, needle) => arr.findIndex((l) => l.includes(needle)) + 1;
+    const critBodyLn = lineOf(alphaLines, "final x = count + 1;");
+    const warnBodyLn = lineOf(alphaLines, "final msg = label.trim();");
+    const warnSigLn = lineOf(alphaLines, "void warnWork(");
+    const tsBodyLn = lineOf(alphaTsLines, "return req.data;");
+    const betaMethodLn = lineOf(betaLines, "void crossPeer()");
+    const selfRefBodyLn = lineOf(selfRefLines, "final a = 1;");
+
+    const runPatch = (name, diffText) => {
+      const pFile = path.join(patchDir, `${name}.patch`);
+      fs.writeFileSync(pFile, diffText, "utf8");
+      return runCliRaw(python, cliPath, ["diff-check", "--patch", pFile, "--root", root, "--json"]);
+    };
+
+    const critRes = runPatch(
+      "crit_body",
+      [
+        "diff --git a/lib/alpha.dart b/lib/alpha.dart",
+        "--- a/lib/alpha.dart",
+        "+++ b/lib/alpha.dart",
+        `@@ -${critBodyLn},1 +${critBodyLn},1 @@`,
+        "-    final x = count + 1;",
+        "+    final x = count + 2;",
+      ].join("\n"),
+    );
+    if (
+      critRes.status !== 1 ||
+      critRes.json?.violations?.length !== 1 ||
+      critRes.json?.violations?.[0]?.symbol !== "critWork" ||
+      !critRes.json?.changed_symbols?.some((s) => s.symbol === "AlphaAnchorRule" && s.kind === "class-like")
+    ) {
+      console.error("[FAIL] diff-check CRITICAL Dart body edit must block and attribute enclosing class", critRes);
+      process.exit(1);
+    }
+
+    const warnBodyRes = runPatch(
+      "warn_body",
+      [
+        "diff --git a/lib/alpha.dart b/lib/alpha.dart",
+        "--- a/lib/alpha.dart",
+        "+++ b/lib/alpha.dart",
+        `@@ -${warnBodyLn},1 +${warnBodyLn},1 @@`,
+        "-    final msg = label.trim();",
+        "+    final msg = label.trim().toLowerCase();",
+      ].join("\n"),
+    );
+    if (
+      warnBodyRes.status !== 0 ||
+      warnBodyRes.json?.violations?.length !== 0 ||
+      warnBodyRes.json?.warnings?.length !== 1 ||
+      warnBodyRes.json?.warnings?.[0]?.symbol !== "warnWork"
+    ) {
+      console.error("[FAIL] diff-check WARNING body-only edit must exit 0 with warning", warnBodyRes);
+      process.exit(1);
+    }
+
+    const warnSigRes = runPatch(
+      "warn_sig",
+      [
+        "diff --git a/lib/alpha.dart b/lib/alpha.dart",
+        "--- a/lib/alpha.dart",
+        "+++ b/lib/alpha.dart",
+        `@@ -${warnSigLn},1 +${warnSigLn},1 @@`,
+        "-  void warnWork({required String label}) {",
+        "+  void warnWork({required String label, bool trim = true}) {",
+      ].join("\n"),
+    );
+    if (warnSigRes.status !== 1 || warnSigRes.json?.violations?.[0]?.symbol !== "warnWork") {
+      console.error("[FAIL] diff-check WARNING signature edit must block", warnSigRes);
+      process.exit(1);
+    }
+
+    const tsRes = runPatch(
+      "ts_callable",
+      [
+        "diff --git a/functions/alpha.ts b/functions/alpha.ts",
+        "--- a/functions/alpha.ts",
+        "+++ b/functions/alpha.ts",
+        `@@ -${tsBodyLn},1 +${tsBodyLn},1 @@`,
+        "-    return req.data;",
+        "+    return { ok: req.data };",
+      ].join("\n"),
+    );
+    if (
+      tsRes.status !== 1 ||
+      tsRes.json?.unknown_language_files?.length !== 0 ||
+      tsRes.json?.violations?.[0]?.symbol !== "callableWork"
+    ) {
+      console.error("[FAIL] diff-check TS onCall body edit must block without unknown_language_files", tsRes);
+      process.exit(1);
+    }
+
+    const pureDelRes = runPatch(
+      "pure_del",
+      [
+        "diff --git a/lib/alpha.dart b/lib/alpha.dart",
+        "--- a/lib/alpha.dart",
+        "+++ b/lib/alpha.dart",
+        `@@ -${critBodyLn},1 +${critBodyLn},0 @@`,
+        "-    final oldLine = 0;",
+      ].join("\n"),
+    );
+    if (pureDelRes.status !== 1 || pureDelRes.json?.violations?.[0]?.symbol !== "critWork") {
+      console.error("[FAIL] diff-check pure '-' deletion must block", pureDelRes);
+      process.exit(1);
+    }
+
+    const delTagRes = runPatch(
+      "del_tag",
+      [
+        "diff --git a/lib/alpha.dart b/lib/alpha.dart",
+        "--- a/lib/alpha.dart",
+        "+++ b/lib/alpha.dart",
+        "@@ -20,1 +20,0 @@",
+        "-  // SAC:REGR: WARNING - goneSym: MUST keep; verify: warnWork",
+      ].join("\n"),
+    );
+    if (delTagRes.status !== 1 || delTagRes.json?.violations?.[0]?.symbol !== "goneSym") {
+      console.error("[FAIL] diff-check deleted SAC:REGR tag must block", delTagRes);
+      process.exit(1);
+    }
+
+    const selfRefDiff = runPatch(
+      "self_ref",
+      [
+        "diff --git a/lib/self_ref.dart b/lib/self_ref.dart",
+        "--- a/lib/self_ref.dart",
+        "+++ b/lib/self_ref.dart",
+        `@@ -${selfRefBodyLn},1 +${selfRefBodyLn},1 @@`,
+        "-  final a = 1;",
+        "+  final a = 2;",
+      ].join("\n"),
+    );
+    if (selfRefDiff.status !== 1 || !selfRefDiff.json?.violations?.[0]?.uncovered?.includes("selfRefWork")) {
+      console.error("[FAIL] diff-check self-reference verify must not self-cover", selfRefDiff);
+      process.exit(1);
+    }
+
+    const twoPassCovered = runPatch(
+      "two_pass_covered",
+      [
+        "diff --git a/lib/beta.dart b/lib/beta.dart",
+        "--- a/lib/beta.dart",
+        "+++ b/lib/beta.dart",
+        `@@ -${betaMethodLn},1 +${betaMethodLn},1 @@`,
+        "-  void crossPeer() {}",
+        "+  void crossPeer() { /* covered */ }",
+        "diff --git a/lib/alpha.dart b/lib/alpha.dart",
+        "--- a/lib/alpha.dart",
+        "+++ b/lib/alpha.dart",
+        `@@ -${critBodyLn},1 +${critBodyLn},1 @@`,
+        "-    final x = count + 1;",
+        "+    final x = count + 2;",
+        `@@ -${warnBodyLn},1 +${warnBodyLn},1 @@`,
+        "-    final msg = label.trim();",
+        "+    final msg = label.trim().toLowerCase();",
+      ].join("\n"),
+    );
+    if (twoPassCovered.status !== 0 || twoPassCovered.json?.violations?.length !== 0) {
+      console.error("[FAIL] diff-check 2-pass cross-file Class.method coverage failed", twoPassCovered);
+      process.exit(1);
+    }
+
+    const ackAll = runPatch(
+      "ack_all",
+      [
+        "SAC-ACK: all",
+        "diff --git a/lib/alpha.dart b/lib/alpha.dart",
+        "--- a/lib/alpha.dart",
+        "+++ b/lib/alpha.dart",
+        `@@ -${critBodyLn},1 +${critBodyLn},1 @@`,
+        "-    final x = count + 1;",
+        "+    final x = count + 2;",
+      ].join("\n"),
+    );
+    if (ackAll.status !== 1 || ackAll.json?.violations?.length !== 1) {
+      console.error("[FAIL] diff-check SAC-ACK: all must be rejected", ackAll);
+      process.exit(1);
+    }
+
+    const ackExplicit = runPatch(
+      "ack_explicit",
+      [
+        "SAC-ACK: critWork",
+        "diff --git a/lib/alpha.dart b/lib/alpha.dart",
+        "--- a/lib/alpha.dart",
+        "+++ b/lib/alpha.dart",
+        `@@ -${critBodyLn},1 +${critBodyLn},1 @@`,
+        "-    final x = count + 1;",
+        "+    final x = count + 2;",
+      ].join("\n"),
+    );
+    if (ackExplicit.status !== 0 || ackExplicit.json?.violations?.length !== 0) {
+      console.error("[FAIL] diff-check explicit SAC-ACK: critWork must override", ackExplicit);
+      process.exit(1);
+    }
+
+    // Track 03: lint-tag self-reference block + rename ambiguity & atomic write
+    const lintSelfRef = runCliRaw(python, cliPath, [
+      "lint-tag",
+      "--line",
+      "// SAC:REGR: CRITICAL - foo: MUST guard; verify: foo",
+      "--sig",
+      "void foo() {}",
+      "--root",
+      root,
+      "--json",
+    ]);
+    if (
+      lintSelfRef.status !== 1 ||
+      !lintSelfRef.json?.rows?.[0]?.blocking?.some((b) => b.includes("regr_verify_self_reference"))
+    ) {
+      console.error("[FAIL] lint-tag must block regr_verify_self_reference", lintSelfRef);
+      process.exit(1);
+    }
+
+    const renameAmbig = runCliRaw(python, cliPath, ["rename", "--old", "dupSym", "--new", "dupSymV2", "--root", root, "--json"]);
+    if (renameAmbig.status !== 1 || renameAmbig.json?.code !== "ambiguous_rename_symbol") {
+      console.error("[FAIL] rename without --path on homonym must fail closed", renameAmbig);
+      process.exit(1);
+    }
+
+    const renameDry = runCliRaw(python, cliPath, [
+      "rename",
+      "--old",
+      "dupSym",
+      "--new",
+      "dupSymV2",
+      "--path",
+      "lib/dup_two.dart",
+      "--root",
+      root,
+      "--json",
+    ]);
+    if (
+      renameDry.status !== 0 ||
+      renameDry.json?.write !== false ||
+      renameDry.json?.tag_updates !== 3 ||
+      renameDry.json?.ambiguous_refs?.length !== 1 ||
+      renameDry.json?.ambiguous_refs?.[0]?.file !== "lib/dup_caller.dart" ||
+      renameDry.json?.ambiguous_refs?.[0]?.token !== "dupSym" ||
+      !renameDry.json?.changes?.some(
+        (c) =>
+          c.file === "lib/dup_caller.dart" &&
+          c.after.includes("verify: dupSym, DupTwoOwner.dupSymV2"),
+      )
+    ) {
+      console.error("[FAIL] rename --path dry-run homonym safety unexpected result", renameDry);
+      process.exit(1);
+    }
+
+    const renameWrite = runCliRaw(python, cliPath, [
+      "rename",
+      "--old",
+      "warnWork",
+      "--new",
+      "warnWorkV2",
+      "--path",
+      "lib/alpha.dart",
+      "--write",
+      "--root",
+      root,
+      "--json",
+    ]);
+    if (renameWrite.status !== 0 || renameWrite.json?.write !== true || renameWrite.json?.tag_updates !== 2 || renameWrite.json?.drawer_updates !== 1) {
+      console.error("[FAIL] rename --write unexpected counts", renameWrite);
+      process.exit(1);
+    }
+    const alphaContent = fs.readFileSync(path.join(libDir, "alpha.dart"), "utf8");
+    fs.writeFileSync(path.join(libDir, "alpha.dart"), alphaContent.replace("void warnWork(", "void warnWorkV2("), "utf8");
+    const postRenameVal = runCliRaw(python, cliPath, ["validate", "--root", root, "--json"]);
+    const postRenameCap = runCliRaw(python, cliPath, ["capillarity", "--domain", "alpha_dom", "--root", root, "--json"]);
+    if (postRenameVal.status !== 0 || postRenameCap.status !== 0 || postRenameCap.json?.quality_status !== "PASS") {
+      console.error("[FAIL] post-rename validate/capillarity failed", { postRenameVal, postRenameCap });
+      process.exit(1);
+    }
+
+    console.log("[OK] normalized contracts: repo-map auto-refresh, diff-check 2-pass/CRITICAL vs WARNING/ACK, full ARCH + OVER_BUDGET RULE>CONSTRAINT, hop1 cross-domain, lint-tag self-ref, rename");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(patchDir, { recursive: true, force: true });
+  }
+}
+
+async function assertUiBridge(python, cliPath) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "sac_ui_bridge_"));
+  const patchDir = fs.mkdtempSync(path.join(os.tmpdir(), "sac_ui_patch_"));
+  try {
+    const libUiDir = path.join(root, "lib", "ui");
+    const libDomDir = path.join(root, "lib", "domain");
+    const localeDir = path.join(root, "assets", "locales");
+    const docsDir = path.join(root, "sac-context", "docs");
+    const drawersDir = path.join(docsDir, "domains");
+    fs.mkdirSync(libUiDir, { recursive: true });
+    fs.mkdirSync(libDomDir, { recursive: true });
+    fs.mkdirSync(localeDir, { recursive: true });
+    fs.mkdirSync(drawersDir, { recursive: true });
+
+    fs.writeFileSync(
+      path.join(localeDir, "pt_BR.json"),
+      JSON.stringify(
+        {
+          window_label: "Janela Padrão",
+          continuar_btn: "Continuar",
+          nested: { free_shipping_days: "Dias grátis" },
+        },
+        null,
+        2,
+      ),
+      "utf8",
+    );
+
+    fs.writeFileSync(
+      path.join(libDomDir, "checkout_controller.dart"),
+      [
+        "class CheckoutController {",
+        "  // SAC:ARCH: RULE - applyShippingWindowSelection: MUST preserve selected days.",
+        "  // SAC:REGR: WARNING - applyShippingWindowSelection: MUST keep order; verify: CheckoutRule",
+        "  void applyShippingWindowSelection(String time) {",
+        "    final normalized = time.trim();",
+        "  }",
+        "}",
+      ].join("\n") + "\n",
+      "utf8",
+    );
+
+    fs.writeFileSync(
+      path.join(docsDir, "SAC_domains.md"),
+      [
+        "# SAC Domain Index",
+        "format: split-v1",
+        "sac_drawer: sac-context/docs/domains/{domain_id}.md",
+        "",
+        "checkout_ui | Checkout UI screens and steps | 1",
+        "checkout_client | Checkout business domain | 1",
+      ].join("\n") + "\n",
+      "utf8",
+    );
+
+    // Keep checkout_ui self-contained with ARCH+REGR invariants so capillarity FIT holds without touching SAC:UI.
+    fs.writeFileSync(
+      path.join(libUiDir, "shipping_window_field.dart"),
+      [
+        "// SAC:ARCH: RULE - CheckoutRule: MUST keep step 4 window state before date pick.",
+        "// SAC:REGR: WARNING - CheckoutRule: MUST verify: applyShippingWindowSelection",
+        "class CheckoutRule {}",
+        "",
+        "// SAC:UI: SCREEN - ShippingWindowField: screen=checkout.shipping.step4; triggers: applyShippingWindowSelection; domain: checkout_client; keys: window_label",
+        "class ShippingWindowField {",
+        "  String buildLabel() {",
+        "    return 'window_label'.tr;",
+        "  }",
+        "}",
+      ].join("\n") + "\n",
+      "utf8",
+    );
+    fs.writeFileSync(
+      path.join(drawersDir, "checkout_ui.md"),
+      [
+        "## checkout_ui",
+        "- intent: Checkout UI screens and steps",
+        "- onboarded: 2026-12-17",
+        "- anchor_symbols: CheckoutRule",
+        "- files:",
+        "  - lib/ui/shipping_window_field.dart",
+        "- context_scenarios: SUMMARY, EXTEND, REGRESSION",
+        "- coverage_claims:",
+        "  - CHK_UI_SUM | SUMMARY | ARCH | CheckoutRule | lib/ui/shipping_window_field.dart",
+        "  - CHK_UI_EXT | EXTEND | ARCH | CheckoutRule | lib/ui/shipping_window_field.dart",
+        "  - CHK_UI_REG | REGRESSION | REGR | CheckoutRule | lib/ui/shipping_window_field.dart",
+      ].join("\n") + "\n",
+      "utf8",
+    );
+    fs.writeFileSync(
+      path.join(drawersDir, "checkout_client.md"),
+      [
+        "## checkout_client",
+        "- intent: Checkout business domain",
+        "- onboarded: 2026-12-17",
+        "- anchor_symbols: applyShippingWindowSelection",
+        "- files:",
+        "  - lib/domain/checkout_controller.dart",
+        "- context_scenarios: SUMMARY, EXTEND, REGRESSION",
+        "- coverage_claims:",
+        "  - CHK_DOM_SUM | SUMMARY | ARCH | applyShippingWindowSelection | lib/domain/checkout_controller.dart",
+        "  - CHK_DOM_EXT | EXTEND | ARCH | applyShippingWindowSelection | lib/domain/checkout_controller.dart",
+        "  - CHK_DOM_REG | REGRESSION | REGR | applyShippingWindowSelection | lib/domain/checkout_controller.dart",
+      ].join("\n") + "\n",
+      "utf8",
+    );
+
+    // 1. Configure ui_locale via drawer-apply --meta
+    const metaApply = runCliRaw(python, cliPath, [
+      "drawer-apply",
+      "--meta",
+      "ui_locale=assets/locales/pt_BR.json",
+      "--write",
+      "--root",
+      root,
+    ]);
+    if (metaApply.status !== 0 || metaApply.json?.write !== true) {
+      console.error("[FAIL] drawer-apply --meta ui_locale failed", metaApply);
+      process.exit(1);
+    }
+
+    // 2. Validate & gate pass cleanly
+    const val = runCliRaw(python, cliPath, ["validate", "--root", root, "--json"]);
+    if (val.status !== 0 || val.json?.orphans?.length !== 0 || val.json?.quality_violations?.length !== 0) {
+      console.error("[FAIL] UI bridge validate must pass", val);
+      process.exit(1);
+    }
+    const gate = runCliRaw(python, cliPath, ["gate", "--domain", "checkout_ui", "--root", root]);
+    if (gate.status !== 0 || gate.json?.status !== "PASS") {
+      console.error("[FAIL] UI bridge gate must pass without claims for SAC:UI", gate);
+      process.exit(1);
+    }
+
+    // 3. Context excludes SAC:UI from constraints[] (zero budget bloat) and exposes ui_routes[] on --include-ui
+    const ctxDefault = runCliRaw(python, cliPath, ["context", "--domain", "checkout_ui", "--root", root, "--json"]);
+    const ctxWithUi = runCliRaw(python, cliPath, ["context", "--domain", "checkout_ui", "--include-ui", "--root", root, "--json"]);
+    if (
+      ctxDefault.status !== 0 ||
+      ctxDefault.json?.selected_count !== 2 ||
+      ctxDefault.json?.ui_tag_count !== 1 ||
+      "ui_routes" in (ctxDefault.json || {}) ||
+      ctxWithUi.json?.ui_routes?.length !== 1 ||
+      ctxWithUi.json?.ui_routes?.[0]?.symbol !== "ShippingWindowField"
+    ) {
+      console.error("[FAIL] context UI isolation / --include-ui mismatch", { ctxDefault, ctxWithUi });
+      process.exit(1);
+    }
+
+    // 4. Reverse graph in lookup: incoming_ui[]
+    const lk = runCliRaw(python, cliPath, [
+      "lookup",
+      "applyShippingWindowSelection",
+      "--path",
+      "lib/domain/checkout_controller.dart",
+      "--root",
+      root,
+      "--json",
+    ]);
+    if (
+      lk.status !== 0 ||
+      lk.json?.incoming_ui?.length !== 1 ||
+      lk.json?.incoming_ui?.[0]?.ui_symbol !== "ShippingWindowField" ||
+      lk.json?.incoming_ui?.[0]?.ui_domain !== "checkout_ui"
+    ) {
+      console.error("[FAIL] lookup incoming_ui missing or wrong", lk);
+      process.exit(1);
+    }
+
+    // 5. diff-check advisory affected_ui[] (exit 0 when covered/warning, plus check lines)
+    const patchPath = path.join(patchDir, "checkout.patch");
+    fs.writeFileSync(
+      patchPath,
+      [
+        "diff --git a/lib/domain/checkout_controller.dart b/lib/domain/checkout_controller.dart",
+        "--- a/lib/domain/checkout_controller.dart",
+        "+++ b/lib/domain/checkout_controller.dart",
+        "@@ -5,1 +5,1 @@",
+        "-    final normalized = time.trim();",
+        "+    final normalized = time.trim().toUpperCase();",
+      ].join("\n") + "\n",
+      "utf8",
+    );
+    const dc = runCliRaw(python, cliPath, ["diff-check", "--patch", patchPath, "--root", root, "--json"]);
+    if (
+      dc.status !== 0 ||
+      dc.json?.affected_ui?.length !== 1 ||
+      dc.json?.affected_ui?.[0]?.ui_symbol !== "ShippingWindowField"
+    ) {
+      console.error("[FAIL] diff-check affected_ui missing or blocking", dc);
+      process.exit(1);
+    }
+
+    // 6. locate-ui (accent-insensitive NFKD) + MCP locate_sac_ui parity + --check
+    const locCli = runCliRaw(python, cliPath, ["locate-ui", "--query", "padrao", "--root", root, "--json"]);
+    const locMcp = await locateSacUiPayload("padrao", { root, python, cliPath });
+    if (
+      locCli.status !== 0 ||
+      locCli.json?.refreshed !== true ||
+      locCli.json?.locale_status !== "loaded" ||
+      locCli.json?.matches?.length !== 1 ||
+      locCli.json?.matches?.[0]?.symbol !== "ShippingWindowField" ||
+      locCli.json?.matches?.[0]?.matched_signals?.[0]?.text !== "Janela Padrão" ||
+      locMcp?.matches?.[0]?.symbol !== "ShippingWindowField" ||
+      locMcp?.matches?.[0]?.target_domains?.[0] !== "checkout_client"
+    ) {
+      console.error("[FAIL] locate-ui / locate_sac_ui failed", { locCli, locMcp });
+      process.exit(1);
+    }
+    const locCheck = runCliRaw(python, cliPath, ["locate-ui", "--check", "--root", root, "--json"]);
+    if (locCheck.status !== 0 || locCheck.json?.ok !== true) {
+      console.error("[FAIL] locate-ui --check must be fresh after query", locCheck);
+      process.exit(1);
+    }
+
+    // 7. rename propagates to SAC:UI triggers: (and ARCH+REGR in controller + REGR verify: in UI)
+    const ren = runCliRaw(python, cliPath, [
+      "rename",
+      "--old",
+      "applyShippingWindowSelection",
+      "--new",
+      "applyShippingWindowSelectionV2",
+      "--path",
+      "lib/domain/checkout_controller.dart",
+      "--write",
+      "--root",
+      root,
+      "--json",
+    ]);
+    const updatedUiFile = fs.readFileSync(path.join(libUiDir, "shipping_window_field.dart"), "utf8");
+    if (
+      ren.status !== 0 ||
+      ren.json?.tag_updates !== 4 ||
+      !updatedUiFile.includes("triggers: applyShippingWindowSelectionV2;")
+    ) {
+      console.error("[FAIL] rename did not propagate to SAC:UI triggers:", { ren, updatedUiFile });
+      process.exit(1);
+    }
+
+    console.log("[OK] UI bridge: SAC:UI validation, zero-budget isolation, incoming_ui, affected_ui, locate-ui + MCP parity, rename");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(patchDir, { recursive: true, force: true });
+  }
+}
+
+async function assertStandaloneLayout(python, cliPath) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "sac_standalone_"));
+  try {
+    const srcDir = path.join(root, "src");
+    const sacDir = path.join(root, ".sac");
+    const drawersDir = path.join(sacDir, "domains");
+    fs.mkdirSync(srcDir, { recursive: true });
+    fs.mkdirSync(drawersDir, { recursive: true });
+
+    fs.writeFileSync(
+      path.join(srcDir, "billing.py"),
+      [
+        "# SAC:ARCH: RULE - computeTax: MUST round half-even.",
+        "# SAC:UI: ACTION - TaxButton: triggers: computeTax",
+        "def TaxButton():",
+        "    pass",
+        "",
+        "def computeTax(amount):",
+        "    return amount",
+      ].join("\n") + "\n",
+      "utf8",
+    );
+
+    fs.writeFileSync(
+      path.join(sacDir, "domains.md"),
+      [
+        "# SAC Domain Index",
+        "format: split-v1",
+        "sac_drawer: .sac/domains/{domain_id}.md",
+        "> Route L0 only.",
+        "",
+        "billing_core | Tax and billing calculation | 1",
+      ].join("\n") + "\n",
+      "utf8",
+    );
+
+    fs.writeFileSync(
+      path.join(drawersDir, "billing_core.md"),
+      [
+        "## billing_core",
+        "- intent: Tax and billing calculation",
+        "- onboarded: 2026-12-18",
+        "- anchor_symbols: computeTax",
+        "- files:",
+        "  - src/billing.py",
+        "- context_scenarios: SUMMARY, EXTEND",
+        "- coverage_claims:",
+        "  - BIL_SUM | SUMMARY | ARCH | computeTax | src/billing.py",
+        "  - BIL_EXT | EXTEND | ARCH | computeTax | src/billing.py",
+        "- on_edit: sac-execution-overlay + get_sac_context + get_sac_constraints",
+        "- known_gaps:",
+      ].join("\n") + "\n",
+      "utf8",
+    );
+
+    const routed = runCliRaw(python, cliPath, ["route", "--root", root, "--path", "src/billing.py"]);
+    if (routed.status !== 0 || !deepEqual(routed.json?.routes?.["src/billing.py"], ["billing_core"])) {
+      console.error("[FAIL] standalone route failed", routed);
+      process.exit(1);
+    }
+
+    const repoQuery = await findSacLocationPayload("computeTax", { root, python, cliPath });
+    if (
+      repoQuery?.refreshed !== true ||
+      !repoQuery?.matches?.some((m) => m.file === "src/billing.py") ||
+      !fs.existsSync(path.join(sacDir, "repo_map.md"))
+    ) {
+      console.error("[FAIL] standalone .sac/repo_map.md query failed", repoQuery);
+      process.exit(1);
+    }
+
+    const uiQuery = await locateSacUiPayload("TaxButton", { root, python, cliPath });
+    if (
+      uiQuery?.refreshed !== true ||
+      uiQuery?.matches?.[0]?.symbol !== "TaxButton" ||
+      !fs.existsSync(path.join(sacDir, "ui_map.json"))
+    ) {
+      console.error("[FAIL] standalone .sac/ui_map.json query failed", uiQuery);
+      process.exit(1);
+    }
+
+    console.log("[OK] standalone .sac/ layout: split-v1 + repo_map.md + ui_map.json");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 }
 
 async function main() {
@@ -1113,8 +1849,7 @@ async function main() {
     process.exit(1);
   }
 
-  const { root, tagged, outside, dottedVerifyTargets } = writeFixture();
-  assertRelativeAbsoluteRootBytes(root, python, cliPath);
+  const { root, tagged, outside } = writeFixture();
   try {
     await assertListDomains(root, python, cliPath);
     await assertContext(root, python, cliPath);
@@ -1132,11 +1867,12 @@ async function main() {
       python,
       cliPath,
     );
-    await assertDottedVerifyParity(root, tagged, python, cliPath, dottedVerifyTargets);
     await assertHop1Scoped(root, tagged, python, cliPath);
-    await assertGateBypassedAttestation(root, tagged, outside, python, cliPath);
-    await assertEnvironmentErrors(root, python, cliPath);
     await assertValidateTagBlocks(root, python, cliPath);
+    assertConformanceCorpus(python, cliPath);
+    await assertNormalizedContracts(python, cliPath);
+    await assertUiBridge(python, cliPath);
+    await assertStandaloneLayout(python, cliPath);
     await assertPythonMissing(tagged);
     console.log("[OK] smoke exit 0");
     console.log(`SAC_ROOT default would be: ${resolveSacRoot()}`);

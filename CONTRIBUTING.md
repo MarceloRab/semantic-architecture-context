@@ -22,7 +22,7 @@ All contributors are expected to adhere to our [Code of Conduct](CODE_OF_CONDUCT
 
 1. **Clone the repository:**
    ```bash
-   git clone https://github.com/your-org/semantic-architecture-context.git
+   git clone https://github.com/MarceloRab/semantic-architecture-context.git
    cd semantic-architecture-context
    ```
 
@@ -77,11 +77,13 @@ python .github/scripts/check_version.py
 # 3. MCP Smoke Tests (runs full CLI ≡ MCP parity suite)
 node mcp/smoke.mjs
 
-# 4. In-Code Tag Validation
-python src/sac_scan.py validate --root . --warning-only
+# 4. In-Code Tag Validation & Unit Tests
+python src/sac_scan.py validate --root .
+python src/sac_scan.py repo-map --root . && python src/sac_scan.py repo-map --check --root .
+python -m unittest discover -s tests -v
 ```
 
-All four checks must pass with exit code `0`.
+All checks must pass with exit code `0`.
 
 ---
 

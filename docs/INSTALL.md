@@ -24,7 +24,7 @@ O repositório SAC disponibiliza um instalador universal de arquivo único em Py
 ### 2.1. Clonando o Repositório SAC
 
 ```bash
-git clone https://github.com/semantic-architecture-context/semantic-architecture-context.git
+git clone https://github.com/MarceloRab/semantic-architecture-context.git
 cd semantic-architecture-context
 ```
 
@@ -66,9 +66,9 @@ python install.py
 
 O SAC adota uma divisão rigorosa entre arquivos mantidos pela ferramenta (**managed**) e manifestos do usuário (**owned**):
 
-- **Arquivos Managed**: Códigos do engine (`src/`), servidor MCP (`mcp/`) e templates de referência (`templates/domains.template.md`).
-- **Arquivo Owned**: `<target>/.sac/domains.md`.
-  - Este arquivo contém as declarações de domínios, intents, listas de arquivos e âncoras do seu projeto.
+- **Arquivos Managed**: Códigos do engine (`src/`), servidor MCP (`mcp/`), skills (`skills/`) e templates de referência (`templates/`).
+- **Arquivos Owned**: `<target>/.sac/domains.md` (e gavetas `<target>/.sac/domains/<domain_id>.md` no formato `split-v1`).
+  - Este arquivo contém as declarações de domínios, intents, listas de arquivos, diretrizes v5.1 e meta-configurações (`scan_ignore:`, `context_max_bytes:`, `ui_locale:`).
   - **Garantia Contratual**: O `install.py` **NUNCA** sobrescreve, mescla ou altera um `.sac/domains.md` já existente no projeto alvo. Se o arquivo já existir, ele é preservado byte a byte de forma 100% idêntica.
 
 ---
@@ -126,6 +126,18 @@ No Cursor, você pode configurar o MCP nas Configurações (`Features -> MCP Ser
 
 Configure o comando `node` apontando para `mcp/server.mjs` com as variáveis de ambiente `SAC_ROOT` e `SAC_PYTHON` correspondentes.
 
+### 4.4. Uso sem MCP (CLI direta)
+
+Qualquer LLM com acesso ao terminal (ou scripts locais) opera o fluxo completo sem servidor MCP via CLI:
+
+```bash
+python src/sac_scan.py route --path src/billing.py --root /caminho/para/seu/projeto
+python src/sac_scan.py context --domain billing --root /caminho/para/seu/projeto
+python src/sac_scan.py repo-map --query billing --root /caminho/para/seu/projeto
+python src/sac_scan.py locate-ui --query "Checkout" --root /caminho/para/seu/projeto
+python src/sac_scan.py validate --root /caminho/para/seu/projeto
+```
+
 ---
 
 ## 5. Verificação da Instalação
@@ -133,13 +145,16 @@ Configure o comando `node` apontando para `mcp/server.mjs` com as variáveis de 
 Após rodar o instalador e configurar seu host, você pode validar o funcionamento através da CLI:
 
 ```bash
-# 1. Verificar versão instalada
+# 1. Verificar versão instalada (0.2.0)
 python src/sac_scan.py --version
 
 # 2. Listar domínios catalogados no projeto
 python src/sac_scan.py list-domains --root /caminho/para/seu/projeto --json
 
-# 3. Executar o smoke test da suíte MCP
+# 3. Validar tags e fronteiras de domínio
+python src/sac_scan.py validate --root /caminho/para/seu/projeto
+
+# 4. Executar o smoke test da suíte MCP
 node mcp/smoke.mjs
 ```
 

@@ -102,10 +102,11 @@ SAC_BOOT_END_MARKER = "<!-- SAC:BOOT:END -->"
 SAC_BOOT_SNIPPET = f"""{SAC_BOOT_START_MARKER}
 # SAC Architecture Gate
 # Este projeto adota o Semantic Architecture Context (SAC).
-# Consulte AGENTS.md e execute os comandos CLI (sac list-domains / sac context) antes de inspecionar codigo.
+# Consulte AGENTS.md e execute route / list-domains / context antes de inspecionar codigo.
 {SAC_BOOT_END_MARKER}"""
 
 
+# SAC:ARCH: RULE - inject_harness_boot_hooks: MUST inject boot hooks idempotently only into existing harness files.
 def inject_harness_boot_hooks(target_root: Path) -> list[str]:
     """
     Idempotently injects SAC boot markers into existing harness configuration files
@@ -178,6 +179,7 @@ def inject_harness_boot_hooks(target_root: Path) -> list[str]:
     return actions
 
 
+# SAC:ARCH: RULE - install_target: MUST preserve an existing domains index and never overwrite user content.
 def install_target(
     sac_repo_root: Path,
     target_root: Path,
@@ -351,6 +353,7 @@ def install_target(
     return report
 
 
+# SAC:ARCH: RULE - build_mcp_config: MUST emit absolute paths for the MCP server entry.
 def build_mcp_config(sac_repo_root: Path, target_root: Path) -> Dict[str, Any]:
     """Generate MCP host configuration snippet."""
     server_mjs = (sac_repo_root / "mcp" / "server.mjs").resolve()
@@ -419,7 +422,7 @@ def format_cli_output(
         lines.append(" Next Steps:")
         lines.append("  1. Copy the JSON block above into your MCP client config.")
         lines.append("  2. Restart your MCP client (Claude Desktop / Cursor / IDE).")
-        lines.append("  3. Call list_sac_domains() to begin using SAC.")
+        lines.append("  3. Call route_sac(filepath) or list_sac_domains() to begin using SAC.")
         lines.append("=======================================================")
 
     return "\n".join(lines)
@@ -449,6 +452,7 @@ def parse_arguments(argv: Optional[list[str]] = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+# SAC:ARCH: RULE - main: MUST exit nonzero when runtime checks or post-install validation fail.
 def main(argv: Optional[list[str]] = None) -> int:
     # Ensure UTF-8 stdout if supported
     if hasattr(sys.stdout, "reconfigure"):

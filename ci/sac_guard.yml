@@ -24,11 +24,11 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Build SAC symbol index (hop1)
+      - name: Build SAC repo-map
         run: |
-          python src/sac_scan.py index-build --root .
-        # Generated artifact (not committed). Regenerates hop1 index for this job.
-        # Local freshness gate: python src/sac_scan.py index-build --check --root .
+          python src/sac_scan.py repo-map --root .
+          python src/sac_scan.py repo-map --check --root .
+        # Generated artifact (.sac/repo_map.md, not committed).
 
       - name: Run SAC diff-check
         env:
@@ -44,13 +44,13 @@ jobs:
         # To override a specific symbol, include the exact line below in the PR
         # body or in a commit message:
         #   SAC-ACK: <symbol_name>
-        # The token "SAC-ACK: all" is ignored (per-project override is prohibited).
+        # The token "SAC-ACK: all" is ignored (per-symbol override only).
 
       - name: Run SAC validate
         run: |
-          python src/sac_scan.py validate --root . --warning-only
-        # Warning-only by default (VAL-2). Remove --warning-only to hard-fail
-        # after tree-sitter is installed and the project has 0 orphans.
+          python src/sac_scan.py validate --root .
+        # Strict mode is default in 0.2.0 (zero external dependencies; stdlib only).
+        # Use --lenient or --warning-only temporarily during gradual adoption.
         #
         # To ACK an orphan symbol, add a comment on its line with:
         #   SAC-ACK: <symbol_name>

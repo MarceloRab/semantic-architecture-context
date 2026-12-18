@@ -75,4 +75,5 @@ Deterministic verification criteria to prove compliance.
 
 | ADR | Title | Status | Date |
 |---|---|---|---|
-| *ADRs will be registered here as the standard evolves.* | | | |
+| [ADR-0001](0001-sac-on-condition.md) | Closed `on=<condition>` Vocabulary for `SAC:ARCH` | Superseded by [ADR-0002](0002-canonical-triggers-and-ui-tags.md) | 2026-08-19 |
+| [ADR-0002](0002-canonical-triggers-and-ui-tags.md) | Canonical Triggers (`0.2.0`), Unified `SAC:UI` Bridge, and Drop of Legacy `on=` | Accepted | 2026-12-18 |

@@ -1,21 +1,24 @@
 #!/usr/bin/env node
 /**
- * SAC MCP Node stdio adapter (primary Cursor entry).
+ * SAC MCP Node stdio adapter (primary stdio entry).
  *
  * Thin wrapper: zero tag parse/heuristics. Spawns Python sac_scan.py and
- * returns JSON identical to CLI --json (COR-GATE-1 idempotence).
+ * returns JSON identical to CLI --json.
  *
  * Tools:
- *   list_sac_domains     — Route: locals from .sac/domains.md (no tag scan)
- *   discover_sac         — Discover: tags only under domain files:
- *   get_sac_context      — Context: anchors + all REGR/DEPRECATED + scoped hop1
- *   get_sac_constraints  — Verify: filepath optional in schema; empty →
- *                          filepath_required PAUSE (≡ CLI), zero matches
+ *   route_sac              — Route: target file → domain_id[] from drawer files:
+ *   find_sac_location      — Locate: symbol/file substring search over .sac/repo_map.md
+ *   locate_sac_ui          — UI Bridge: visible text / i18n / ValueKey / screen → widget + triggers
+ *   list_sac_domains       — Catalog: locals from .sac/domains.md (no tag scan)
+ *   discover_sac           — Discover: tags only under domain files:
+ *   get_sac_context        — Context: all domain ARCH/REGR/DEPRECATED + scoped/cross-domain hop1
+ *   get_sac_constraints    — Verify: filepath optional in schema; empty →
+ *                            filepath_required PAUSE (≡ CLI), zero matches
  *   assess_sac_capillarity — On-demand claims vs tags; never boot/L0
  *
  * Env:
- *   SAC_ROOT   — project root to scan (default: repo root above sac-context/)
- *   SAC_PYTHON — Python executable (default: python)
+ *   SAC_ROOT   — project root to scan (default: repo root above mcp/ or sac-context/)
+ *   SAC_PYTHON — Python executable (default: python, or python3 on POSIX if python absent)
  *   SAC_TRIM_WARNINGS — cap warnings in lookup JSON (default: 20)
  *   SAC_ALLOW_UNSCOPED — CLI escape to allow lookup without --path (debug)
  *   SAC_ALLOW_FILEPATH_OUTSIDE_DOMAINS — allow Verify path not in domains files:
@@ -38,25 +41,6 @@ const __dirname = path.dirname(__filename);
 export const PAUSE_HINT =
   "Qual domain_id expandir, ou informe filepath direto?";
 
-/** Default project root: sac-context/mcp → ../.. */
-export function resolveSacRoot() {
-  if (process.env.SAC_ROOT && process.env.SAC_ROOT.trim()) {
-    return path.resolve(process.env.SAC_ROOT.trim());
-  }
-  return path.resolve(__dirname, "..", "..");
-}
-
-export function resolvePython() {
-  if (process.env.SAC_PYTHON && process.env.SAC_PYTHON.trim()) {
-    return process.env.SAC_PYTHON.trim();
-  }
-  return "python";
-}
-
-export function resolveCliPath() {
-  return path.resolve(__dirname, "..", "src", "sac_scan.py");
-}
-
 /**
  * Read and validate project version dynamically from package.json (SSOT).
  * Throws an explicit named error on failure — never falls back to a default version.
@@ -73,6 +57,42 @@ export function resolvePackageVersion() {
   } catch (err) {
     throw new Error(`Failed to resolve package version from ${pkgPath}: ${err.message}`);
   }
+}
+
+/** Default project root: sac-context/mcp → ../.., standalone mcp/ → .. */
+export function resolveSacRoot() {
+  if (process.env.SAC_ROOT && process.env.SAC_ROOT.trim()) {
+    return path.resolve(process.env.SAC_ROOT.trim());
+  }
+  const pkgRoot = path.resolve(__dirname, "..");
+  return path.basename(pkgRoot) === "sac-context"
+    ? path.resolve(pkgRoot, "..")
+    : pkgRoot;
+}
+
+export function resolvePython() {
+  if (process.env.SAC_PYTHON && process.env.SAC_PYTHON.trim()) {
+    return process.env.SAC_PYTHON.trim();
+  }
+  if (process.platform !== "win32") {
+    const dirs = (process.env.PATH || "").split(path.delimiter).filter(Boolean);
+    const hasBin = (name) =>
+      dirs.some((dir) => {
+        try {
+          return fs.existsSync(path.join(dir, name));
+        } catch {
+          return false;
+        }
+      });
+    if (!hasBin("python") && hasBin("python3")) {
+      return "python3";
+    }
+  }
+  return "python";
+}
+
+export function resolveCliPath() {
+  return path.resolve(__dirname, "..", "src", "sac_scan.py");
 }
 
 export const LOOKUP_TIMEOUT_MS = 30_000;
@@ -238,6 +258,12 @@ export function runListDomains(opts = {}) {
   return runCliJson(args, opts);
 }
 
+export function runRoute(opts = {}) {
+  const root = opts.root ?? resolveSacRoot();
+  const filepath = opts.filepath && String(opts.filepath).trim();
+  return runCliJson(["route", "--root", root, "--json", "--path", filepath || ""], opts);
+}
+
 /**
  * @param {{ root?: string, python?: string, cliPath?: string, timeoutMs?: number, domainId?: string }} [opts]
  */
@@ -265,6 +291,9 @@ export function runContext(opts = {}) {
     "--domain",
     domainId || "",
   ];
+  if (opts.includeUi) {
+    args.push("--include-ui");
+  }
   return runCliJson(args, opts);
 }
 
@@ -282,20 +311,42 @@ export function runCapillarity(opts = {}) {
   return runCliJson(args, opts);
 }
 
+export function runRepoMapQuery(opts = {}) {
+  const root = opts.root ?? resolveSacRoot();
+  const query = opts.query && String(opts.query).trim();
+  const args = ["repo-map", "--root", root, "--json", "--query", query || ""];
+  if (Number.isInteger(opts.limit) && opts.limit > 0) {
+    args.push("--limit", String(opts.limit));
+  }
+  return runCliJson(args, opts);
+}
+
+export function runLocateUi(opts = {}) {
+  const root = opts.root ?? resolveSacRoot();
+  const query = opts.query && String(opts.query).trim();
+  const args = ["locate-ui", "--root", root, "--json", "--query", query || ""];
+  if (opts.domain && String(opts.domain).trim()) {
+    args.push("--domain", String(opts.domain).trim());
+  }
+  if (opts.screen && String(opts.screen).trim()) {
+    args.push("--screen", String(opts.screen).trim());
+  }
+  if (Number.isInteger(opts.limit) && opts.limit > 0) {
+    args.push("--limit", String(opts.limit));
+  }
+  return runCliJson(args, opts);
+}
+
 export function jsonToolResult(obj, isError = false) {
   return {
     isError: Boolean(isError || obj?.error),
     content: [
       {
         type: "text",
-        text: serializePayload(obj),
+        text: JSON.stringify(obj),
       },
     ],
   };
-}
-
-export function serializePayload(obj) {
-  return JSON.stringify(obj, null, 1);
 }
 
 /**
@@ -306,21 +357,16 @@ export function serializePayload(obj) {
  * @param {Record<string, unknown>} [extra]
  */
 export function withPerf(tool, startedAt, payload, extra = {}) {
-  const result = {
+  return {
     ...payload,
     _perf: {
       tool,
       elapsed_ms: Math.round(performance.now() - startedAt),
+      payload_bytes: Buffer.byteLength(JSON.stringify(payload), "utf8"),
+      sac_root: resolveSacRoot(),
       ...extra,
-      payload_bytes: 0,
     },
   };
-  let measured = -1;
-  while (result._perf.payload_bytes !== measured) {
-    measured = result._perf.payload_bytes;
-    result._perf.payload_bytes = Buffer.byteLength(serializePayload(result), "utf8");
-  }
-  return result;
 }
 
 /**
@@ -345,68 +391,56 @@ export async function getSacContextPayload(domainId, opts = {}) {
   return runContext({ ...opts, domainId });
 }
 
+export async function findSacLocationPayload(query, opts = {}) {
+  return runRepoMapQuery({ ...opts, query });
+}
+
+export async function locateSacUiPayload(query, opts = {}) {
+  return runLocateUi({ ...opts, query });
+}
+
 export async function assessSacCapillarityPayload(domainId, opts = {}) {
   return runCapillarity({ ...opts, domainId });
 }
 
-export function isEnvironmentError(err) {
-  const msg = err?.message ?? String(err);
-  return (
-    err?.code?.startsWith?.("sac.environment.") ||
-    /not found|ENOENT|SAC_PYTHON|spawn error|Failed to spawn|timed out/i.test(msg)
-  );
-}
-
-export function formatMcpCatchError(tool, err, extra = {}) {
-  const msg = err?.message ?? String(err);
-  if (isEnvironmentError(err)) {
-    const isMissingPython = /not found|ENOENT|SAC_PYTHON/i.test(msg);
-    const isTimeout = /timed out/i.test(msg);
-    return {
-      error: true,
-      code: isMissingPython
-        ? "sac.environment.python_missing"
-        : isTimeout
-          ? "sac.environment.timeout"
-          : (err?.code || "sac.environment_error"),
-      message: msg,
-      remediation: isMissingPython
-        ? "Install Python 3.12+ or set SAC_PYTHON to a valid Python executable."
-        : "Check environment, permissions, and command arguments.",
-      pause_hint: PAUSE_HINT,
-      hint_tool: "list_sac_domains",
-      ...extra,
-    };
-  }
-
-  const fallbackCodes = {
-    list_sac_domains: "list_domains_failed",
-    get_sac_context: "context_failed",
-    discover_sac: "discover_failed",
-    get_sac_constraints: "lookup_failed",
-    assess_sac_capillarity: "capillarity_failed",
-  };
-
-  return {
-    error: true,
-    code: fallbackCodes[tool] || "unknown_error",
-    message: msg,
-    pause_hint: PAUSE_HINT,
-    hint_tool: "list_sac_domains",
-    ...extra,
-  };
-}
-
-export function createServer() {
-  const version = resolvePackageVersion();
+function createServer() {
   const server = new McpServer({
     name: "sac",
-    version,
+    version: resolvePackageVersion(),
   });
 
   server.tool(
+    "route_sac",
+    `MANDATORY FIRST CALL when the target file is known: returns routes {filepath: [domain_id...]} read only from drawer files: (0, 1 or 2 domains). Then call get_sac_context for each returned domain_id. Empty list = no SAC domain → kernel directives gate. Path outside root → route_path_outside_root.`,
+    {
+      filepath: z.string().describe("Repo-relative path of the file to edit, review or plan."),
+    },
+    async (args) => {
+      const startedAt = performance.now();
+      const filepath = args?.filepath?.trim() || "";
+      try {
+        const result = await runRoute({ filepath });
+        return jsonToolResult(
+          withPerf("route_sac", startedAt, result, { filepath }),
+          Boolean(result?.error),
+        );
+      } catch (err) {
+        return jsonToolResult(
+          withPerf(
+            "route_sac",
+            startedAt,
+            { error: true, code: "route_failed", message: err?.message ?? String(err), hint_tool: "route_sac" },
+            { filepath },
+          ),
+          true,
+        );
+      }
+    },
+  );
+
+  server.tool(
     "list_sac_domains",
-    `MANDATORY FIRST CALL for code or architecture work in a SAC-enabled project. Route (L0) returns ONLY domain_id + summary + files_count. Auto-select and expand only when exactly one intent matches; zero matches → bounded-unmapped search; multiple matches → pause. Never dump files or expand multiple domains. Pause: "${PAUSE_HINT}"`,
+    `Catalog only when the target file is unknown (known file → route_sac). Returns ONLY domain_id + summary + files_count. Auto-select and expand only when exactly one intent matches; zero matches → bounded-unmapped search; multiple matches → pause. Never dump files or expand multiple domains. Pause: "${PAUSE_HINT}"`,
     {
       domain_id: z
         .string()
@@ -431,7 +465,12 @@ export function createServer() {
           withPerf(
             "list_sac_domains",
             startedAt,
-            formatMcpCatchError("list_sac_domains", err, { domain_id: domainId ?? null }),
+            {
+              error: true,
+              message: err?.message ?? String(err),
+              pause_hint: PAUSE_HINT,
+              hint_tool: "list_sac_domains",
+            },
             { domain_id: domainId ?? null },
           ),
           true,
@@ -442,7 +481,7 @@ export function createServer() {
 
   server.tool(
     "get_sac_context",
-    `Context fast path: after exactly one domain is selected, return constraints for its anchors plus every REGR and DEPRECATED tag and scoped hop1 in one compact payload. A DEPRECATED tag includes replacement and blocks new use. Constraints always come from source SAC tags. Over SAC_CONTEXT_MAX_BYTES (default 12288) returns explicit context_payload_too_large with no constraints — MUST discover_sac then get_sac_constraints; MUST NOT thin files:/tags/claims. Ambiguous route → do not call.`,
+    `Context fast path: after a domain is selected, return constraints for all domain ARCH, REGR and DEPRECATED tags (anchor and supplemental ARCH included with enters_context=yes requires_claim=yes|no so supplemental ARCH does not trigger OVER_SELECT) plus hop1 (resolving Class.method ↔ method in domain and across declared domains) in one compact payload. If the domain declares coverage_claims, enforces capillarity contract fitness (fails closed with domain_contract_violation on quality_status FAIL). A DEPRECATED tag includes replacement and blocks new use. Constraints always come from source SAC tags. Over the context limit (SAC_CONTEXT_MAX_BYTES, else the index line context_max_bytes:, default 12288; payload field max_payload_source) returns a partial overlay with payload_status OVER_BUDGET: hop1 compacted to symbol/file/line, then lowest-priority constraints (dropping non-anchor ARCH: CONSTRAINT, non-anchor ARCH: RULE, anchor ARCH: CONSTRAINT, anchor ARCH: RULE, DEPRECATED, REGR: WARNING, retaining REGR: CRITICAL longest; RULE > CONSTRAINT priority) moved to omitted_constraints[] — MUST get_sac_constraints(symbol, file) for each omitted item; MUST NOT thin files:/tags/claims. Directive layer is never cut.`,
     {
       domain_id: z
         .string()
@@ -464,7 +503,13 @@ export function createServer() {
           withPerf(
             "get_sac_context",
             startedAt,
-            formatMcpCatchError("get_sac_context", err, { domain_id: domainId || null }),
+            {
+              error: true,
+              code: domainId ? "context_failed" : "domain_id_required",
+              message: err?.message ?? String(err),
+              pause_hint: domainId ? "Context assembly failed; inspect the reported runtime error." : PAUSE_HINT,
+              hint_tool: domainId ? "get_sac_context" : "list_sac_domains",
+            },
             { domain_id: domainId || null },
           ),
           true,
@@ -495,7 +540,13 @@ export function createServer() {
           withPerf(
             "discover_sac",
             startedAt,
-            formatMcpCatchError("discover_sac", err, { domain_id: domainId || null }),
+            {
+              error: true,
+              code: domainId ? "discover_failed" : "domain_id_required",
+              message: err?.message ?? String(err),
+              pause_hint: domainId ? "Domain discovery failed; inspect the reported runtime error." : PAUSE_HINT,
+              hint_tool: domainId ? "discover_sac" : "list_sac_domains",
+            },
             { domain_id: domainId || null },
           ),
           true,
@@ -513,7 +564,7 @@ export function createServer() {
         .string()
         .optional()
         .describe(
-          "Relative path under .sac/domains.md files:. Omit to receive filepath_required PAUSE (then list_sac_domains or ask user).",
+          "Relative path under .sac/domains.md (or SAC_domains.md) files:. Omit to receive filepath_required PAUSE (then list_sac_domains or ask user).",
         ),
       domain_id: z
         .string()
@@ -543,11 +594,13 @@ export function createServer() {
           withPerf(
             "get_sac_constraints",
             startedAt,
-            formatMcpCatchError("get_sac_constraints", err, {
-              symbol_name,
-              filepath: trimmedPath ?? null,
-              domain_id: domainId ?? null,
-            }),
+            {
+              error: true,
+              code: trimmedPath ? "lookup_failed" : "filepath_required",
+              message: err?.message ?? String(err),
+              pause_hint: trimmedPath ? "Constraint lookup failed; inspect the reported runtime error." : PAUSE_HINT,
+              hint_tool: trimmedPath ? "get_sac_constraints" : "list_sac_domains",
+            },
             {
               symbol_name,
               filepath: trimmedPath ?? null,
@@ -584,8 +637,88 @@ export function createServer() {
           withPerf(
             "assess_sac_capillarity",
             startedAt,
-            formatMcpCatchError("assess_sac_capillarity", err, { domain_id: domainId || null }),
+            {
+              error: true,
+              code: domainId ? "capillarity_failed" : "domain_id_required",
+              message: err?.message ?? String(err),
+              pause_hint: domainId
+                ? "Capillarity assessment failed; inspect the reported runtime error."
+                : PAUSE_HINT,
+              hint_tool: domainId ? "assess_sac_capillarity" : "list_sac_domains",
+            },
             { domain_id: domainId || null },
+          ),
+          true,
+        );
+      }
+    },
+  );
+
+  server.tool(
+    "find_sac_location",
+    `Locate layer (derived from code, no tags): case-insensitive substring over file paths and symbol names in .sac/repo_map.md (or sac-context/.sac/repo_map.md). Auto-refreshes a missing or stale repo_map.md in place before querying (reporting refreshed and refresh_reason; CLI repo-map --check remains strictly read-only). Returns only matched files/symbols (+ imports on symbol match). Use it to find WHERE; rules for the chosen symbol come from get_sac_constraints. MCP payload ≡ CLI repo-map --query --json plus _perf.`,
+    {
+      query: z.string().describe("Symbol or path fragment to locate (non-empty)."),
+      limit: z.number().int().positive().optional().describe("Max matched files (default 20)."),
+    },
+    async (args) => {
+      const startedAt = performance.now();
+      const query = args?.query?.trim() || "";
+      try {
+        const result = await findSacLocationPayload(query, { limit: args?.limit });
+        return jsonToolResult(
+          withPerf("find_sac_location", startedAt, result, { query }),
+          Boolean(result?.error),
+        );
+      } catch (err) {
+        return jsonToolResult(
+          withPerf(
+            "find_sac_location",
+            startedAt,
+            { error: true, code: "repo_map_query_failed", message: err?.message ?? String(err) },
+            { query },
+          ),
+          true,
+        );
+      }
+    },
+  );
+
+  server.tool(
+    "locate_sac_ui",
+    `Locate UI screens/widgets from user-facing text, i18n keys (crossed with ui_locale), ValueKey, Semantics, route, or screen id via .sac/ui_map.json (or sac-context/.sac/ui_map.json) (auto-refreshes if missing/stale). Returns widget, screen, ui_domain, and triggers: pointing to business domain symbols. Use when a user reports a bug in UI vocabulary before calling get_sac_context or get_sac_constraints. MCP payload ≡ CLI locate-ui --query --json plus _perf.`,
+    {
+      query: z.string().describe("Visible UI text, i18n key, ValueKey, Semantics, route, or screen id."),
+      domain: z.string().optional().describe("Optional filter by ui_domain or target domain."),
+      screen: z.string().optional().describe("Optional screen id prefix filter (e.g. checkout.shipping)."),
+      limit: z.number().int().positive().optional().describe("Max matched UI cards (default 10)."),
+    },
+    async (args) => {
+      const startedAt = performance.now();
+      const query = args?.query?.trim() || "";
+      const domain = args?.domain?.trim() || undefined;
+      const screen = args?.screen?.trim() || undefined;
+      try {
+        const result = await locateSacUiPayload(query, {
+          domain,
+          screen,
+          limit: args?.limit,
+        });
+        return jsonToolResult(
+          withPerf("locate_sac_ui", startedAt, result, {
+            query,
+            domain: domain ?? null,
+            screen: screen ?? null,
+          }),
+          Boolean(result?.error),
+        );
+      } catch (err) {
+        return jsonToolResult(
+          withPerf(
+            "locate_sac_ui",
+            startedAt,
+            { error: true, code: "locate_ui_failed", message: err?.message ?? String(err) },
+            { query, domain: domain ?? null, screen: screen ?? null },
           ),
           true,
         );
