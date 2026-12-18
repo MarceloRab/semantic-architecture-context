@@ -16,6 +16,9 @@ yarn-error.log*
 
 # SAC generated files & caches
 .sac/symbol_index.json
+.sac/repo_map.md
+.sac/ui_map.json
+sac-context/.sac/
 
 # Local agent and IDE configurations
 .claude/

@@ -7,6 +7,24 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
 ---
 
+## [0.2.0] - 2026-12-18
+
+Atualização completa para paridade com o motor SAC `0.2.0`, priorizando economia de tokens, ponte estrutural `SAC:UI` e governança determinística de ciclo de vida (sem compatibilidade retroativa com sintaxes pré-canônicas removidas).
+
+### Adicionado
+- **Ponte estrutural `SAC:UI` (`SCREEN | FLOW | ACTION`)**: conecta telas, fluxos e ações UI a handlers e domínios sem competir por orçamento (`0` bytes em `OVER_BUDGET`; `--include-ui`), com indexação em `.sac/ui_map.json`, comando `locate-ui` / tool MCP `locate_sac_ui` (com `ui_locale:` e normalização Unicode `NFKD`), `incoming_ui[]` no `lookup` e `affected_ui[]` advisory no `diff-check`.
+- **Roteamento L0 e Manifesto `split-v1`**: subcomando `route` / tool `route_sac`, `split-domains`, gavetas individuais sob demanda em `.sac/domains/<id>.md` e preâmbulo configurável (`scan_ignore:`, `context_max_bytes:`, `ui_locale:`).
+- **Locate unificado em 9 linguagens (`DeclSpan`)**: `repo-map` / `find_sac_location` com extração léxica unificada para `.dart`, `.ts`, `.tsx`, `.js`, `.mjs`, `.jsx`, `.py`, `.ps1` e `.go`, mantendo auto-refresh in place em `--query`/`--unrouted` e modo `--check` estritamente read-only.
+- **Governança de autoria e manutenção**: `lint-tag` (pré-escrita com bloqueios lint-only), `drawer-apply` (escrita atômica em `split-v1` com aprovação literal), `gate` (check unificado de domínio), `signals` (cobertura de risco via `.sac/signals.json`), `rename` (propagação atômica inclusive em `SAC:UI triggers:`), `audit-refs`, `tag-diff` e `validate --baseline` / `--summary`.
+- **Camada de Diretrizes v5.1**: integração de `.context/DIRECTIVES.md` e `rules:` locais com `directives-lint`, `directives-select` e `directives-convert`.
+- **Skills expandidas**: atualização de `sac-context`, `sac-onboard` e `sac-execution-overlay`, e inclusão de `sac-delegate` e `project-directives`.
+
+### Alterado
+- **Triggers canônicos estritos (sem backfill `0.1.0`)**: `SAC:ARCH` adota `RULE | CONSTRAINT`, `SAC:REGR` e `SAC:DEPRECATED` adotam `WARNING | CRITICAL`, e `SAC:UI` adota `SCREEN | FLOW | ACTION` (ADR-0002).
+- **Orçamento elástico (`OVER_BUDGET`)**: `context` realiza compactação progressiva (`hop1_compact` e retenção por prioridade `REGR: CRITICAL > REGR: WARNING > DEPRECATED > ARCH: RULE > ARCH: CONSTRAINT`), listando itens cortados em `omitted_constraints[]`.
+- **MCP Node stdio (8 tools)**: `mcp/server.mjs` atualizado com `route_sac`, `locate_sac_ui` e `find_sac_location`, mantendo layout standalone `.sac/` prioritário e fallback automático para `sac-context/`.
+- **Co-edit gate estático em 2 passadas (`diff-check`)**: avaliação cross-file com distinção `CRITICAL` (corpo e assinatura) vs `WARNING` (assinatura bloqueante / corpo advisory), atribuição simultânea a método interno e classe envolvente, e cobertura não auto-satisfatória.
+
 ## [0.1.0] - 2026-08-20
 
 ### Alterado

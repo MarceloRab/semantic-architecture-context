@@ -102,7 +102,7 @@ SAC_BOOT_END_MARKER = "<!-- SAC:BOOT:END -->"
 SAC_BOOT_SNIPPET = f"""{SAC_BOOT_START_MARKER}
 # SAC Architecture Gate
 # Este projeto adota o Semantic Architecture Context (SAC).
-# Consulte AGENTS.md e execute os comandos CLI (sac list-domains / sac context) antes de inspecionar codigo.
+# Consulte AGENTS.md e execute route / list-domains / context antes de inspecionar codigo.
 {SAC_BOOT_END_MARKER}"""
 
 
@@ -419,7 +419,7 @@ def format_cli_output(
         lines.append(" Next Steps:")
         lines.append("  1. Copy the JSON block above into your MCP client config.")
         lines.append("  2. Restart your MCP client (Claude Desktop / Cursor / IDE).")
-        lines.append("  3. Call list_sac_domains() to begin using SAC.")
+        lines.append("  3. Call route_sac(filepath) or list_sac_domains() to begin using SAC.")
         lines.append("=======================================================")
 
     return "\n".join(lines)

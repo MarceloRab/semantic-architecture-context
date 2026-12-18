@@ -1,148 +1,189 @@
-# Semantic Architecture Context (SAC)
+# Semantic Architecture Context (SAC) `0.2.0`
 
-[![CI](https://github.com/semantic-architecture-context/semantic-architecture-context/actions/workflows/ci.yml/badge.svg)](https://github.com/semantic-architecture-context/semantic-architecture-context/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
-[![Node 22+](https://img.shields.io/badge/node-22+-green.svg)](https://nodejs.org/)
+**Machine-verifiable architectural invariants, UI-to-domain bridges, and co-edit contracts directly in source code — built for both AI coding agents (with or without MCP) and human engineers.**
 
-**Semantic Architecture Context (SAC)** é um framework e protocolo de MCP (Model Context Protocol) que anexa restrições e contratos arquiteturais diretamente no código-fonte através de tags padronizadas de uma linha (`SAC:ARCH`, `SAC:REGR`, `SAC:DEPRECATED`), expondo-os de forma determinística e cirúrgica para assistentes e agentes de IA via MCP e CLI.
+SAC keeps architectural rules one line above the symbols they govern (`// SAC:` or `# SAC:`), pairs them with a partitioned `split-v1` domain manifest (`.sac/domains.md` + `.sac/domains/*.md`), and exposes deterministic **MCP (Node `>= 22`)** tools, a **stdlib-only Python CLI**, **CI co-edit gates**, and **portable LLM skills**.
 
----
-
-## 3 Princípios Fundamentais do SAC
-
-1. **Compacto e Orientado a Orçamento (Token Economy — SAC-PR1)**
-   Uma única linha por restrição (`SAC:ARCH`, `SAC:REGR`, `SAC:DEPRECATED`). Informação semântica cirúrgica que cabe no orçamento de token de qualquer modelo de IA, sem gerar ruído nem inflar o payload da janela de contexto.
-
-2. **Normatizado com Vocabulário Fechado e Executável (SAC-PR2)**
-   Sem regras vagas ou prosa solta em documentações esquecidas. O SAC utiliza imperativos formais (`MUST`, `NEVER`, `ONLY`, `DEVE`, `NUNCA`) e condições explícitas (`on=ssot`, `on=ordering`, `verify:`), permitindo validação e parsing determinísticos sem suposições heurísticas.
-
-3. **Benefício ao Agente Cego & Degradação Graciosa (Blind-Agent Utility — SAC-PR3)**
-   **O grande diferencial**: os invariantes residem no próprio código-fonte, imediatamente acima do símbolo que protegem. O agente de IA ou desenvolvedor humano que lê o arquivo diretamente no editor recebe o contrato semântico na mesma leitura. O SAC transforma o código-fonte em um **"System Prompt Distribuído"** — a regra entra diretamente na janela de atenção do modelo (*in-band context*) no exato ponto de edição, tornando o contrato arquitetural **fisicamente impossível de ser ignorado**, mesmo por agentes sem MCP ou ferramentas externas.
+> **Zero dependencies in the Python engine.** Stdlib Python `>= 3.11` for scanning, validation, repo mapping, UI indexing, directives, and co-edit checks; Node `>= 22` only for the stdio MCP adapter (`mcp/server.mjs`).
 
 ---
 
-## Como o Agente Opera (Com e Sem MCP)
+## Why SAC 0.2.0? Key Features & Concrete Benefits
 
-* **Com Servidor MCP Ativo**: O assistente descobre domínios via `list_sac_domains`, obtém overlays compactos via `get_sac_context` e consulta contratos cirúrgicos via `get_sac_constraints` com controle estrito de orçamento de bytes e resolução de dependências de 1º salto (*hop1*).
-* **Sem MCP (Caminho Degradado / Agente Totalmente Cego)**:
-  1. Ao inspecionar qualquer método ou classe (`view_file`, `cat` ou editor), o modelo ingere a tag comentada no cabeçalho e obedece aos imperativos (`MUST/NEVER`) naturalmente como instrução de contexto imediata.
-  2. Opcionalmente, pode consultar [`.sac/domains.md`](.sac/domains.md) como mapa de fronteira (`files:`) e filtrar regras com `grep -n "SAC:"`.
-  3. Resultado: **Zero dependência de ferramentas proprietárias e zero documentação esquecida** — cada função carrega sua própria constituição.
+1. **20–30%+ Token Economy by Construction (`split-v1` + `route_sac` + `repo-map` + Elastic `OVER_BUDGET`)**
+   - **Targeted L0 routing (`route_sac`):** Maps a target filepath directly to its domain(s) before reading any code — eliminating speculative repo-wide `grep`/`find` scans.
+   - **Partitioned drawers (`split-v1`):** `.sac/domains.md` holds compact `domain_id | intent | files_count` cards (~2–3 KB even at 25+ domains), lazy-loading per-domain drawers (`.sac/domains/<domain_id>.md`) on demand.
+   - **Unified lexical `repo-map` (`DeclSpan`):** Derives symbol locations and local imports across **9 languages** (`.dart`, `.ts`, `.tsx`, `.js`, `.mjs`, `.jsx`, `.py`, `.ps1`, `.go`) into `.sac/repo_map.md` with automatic in-place refresh on `find_sac_location` / `--query` (`--check` remains strictly read-only).
+   - **Graceful `OVER_BUDGET` fallback:** When a large domain exceeds the payload cap (`SAC_CONTEXT_MAX_BYTES`, preamble `context_max_bytes:`, or default `12288` bytes), `get_sac_context` compacts `hop1` edges, retains rules by priority (`REGR: CRITICAL` > `REGR: WARNING` > `DEPRECATED` > `ARCH: RULE` > `ARCH: CONSTRAINT`), and lists `omitted_constraints[]` for exact verification instead of failing abruptly.
+
+2. **Structural `SAC:UI` Bridge (`SCREEN` | `FLOW` | `ACTION`)**
+   - Links screens, wizard steps, and UI widgets directly to backend/state handlers and domains without consuming `ARCH`/`REGR` context budget or skewing capillarity claims (`0` budget bytes; use `context --include-ui` when needed).
+   - **`locate_sac_ui` / `locate-ui`:** Searches `.sac/ui_map.json` across `SAC:UI` tags, i18n keys (joined against `ui_locale:` translation files), UI keys/semantics, and route definitions using Unicode `NFKD` accent folding (`"padrao"` matches `"Janela Padrão"`).
+   - **Reverse traceability:** `lookup` / `get_sac_constraints` attaches `incoming_ui[]` for referenced domain symbols, and `diff-check` reports non-blocking advisory `affected_ui[]`.
+
+3. **Deterministic Quality, Risk Signals, Refactoring Safety & Directives v5.1**
+   - **Configurable index preamble:** Declare project-scoped `scan_ignore:`, `context_max_bytes:`, and `ui_locale:` directly at the top of `.sac/domains.md` (edited safely via `drawer-apply --meta`).
+   - **Lifecycle commands:** Pre-write candidate linting (`lint-tag`), atomic `split-v1` drawer updates with literal approval tokens (`drawer-apply`), unified domain checks (`gate`), risk lexicon coverage via `.sac/signals.json` (`signals`), AST-free symbol rename propagation including `SAC:UI triggers:` (`rename`), and baseline diffing (`validate --baseline` / `--save-baseline`).
+   - **Project Directives v5.1:** Unify cross-cutting rules from `.context/DIRECTIVES.md` (`global`/`shared`) and domain-local `rules:` into domain payloads with `directives-lint`, `directives-select`, and `directives-convert`.
+
+4. **Static Co-Edit Gate & Technical Honesty**
+   - **Dual consumer safety:** A "blind" LLM reading raw files still sees every rule right above the declaration, while an MCP-enabled agent loads only the exact domain slice and measures `_perf.elapsed_ms` / `_perf.payload_bytes`.
+   - **`diff-check` is a static lexical co-edit gate, not a test runner:** By design, it compares git/patch hunks statically to block untouched co-edit targets on `SAC:REGR` (`CRITICAL` on body or signature; `WARNING` on signature changes, advisory warning on body-only edits) and emits advisory `affected_ui[]`. It does **not** run unit/integration suites or serve as test proof; explicit human overrides use per-symbol `SAC-ACK: <symbol>` (`all` is rejected).
 
 ---
 
-## Requisitos de Sistema
+## Quickstart (5 Steps)
 
-- **Python**: versão **3.11** ou superior.
-- **Node.js**: versão **22** ou superior (para o servidor stdio MCP).
-- **Git**: para clonagem e rastreamento.
+Run these commands from a clone of `https://github.com/MarceloRab/semantic-architecture-context`:
 
----
+### Step 1: Clone & install Node MCP dependencies (Node `>= 22`)
 
-## Quickstart (5 Passos)
-
-### 1. Clonar o repositório SAC
 ```bash
-git clone https://github.com/semantic-architecture-context/semantic-architecture-context.git
+git clone https://github.com/MarceloRab/semantic-architecture-context.git
 cd semantic-architecture-context
+cd mcp && npm ci && cd ..
+npm --prefix mcp run smoke
 ```
 
-### 2. Inicializar o SAC no seu projeto
-Execute o instalador informando o diretório raiz do seu projeto alvo:
+Optional: `pip install -e .` if you also want the `sac` console script on your `PATH`.
+
+### Step 2: Initialize SAC in your target project
+
 ```bash
-python install.py --target /caminho/para/seu/projeto
+python install.py --target /path/to/your-project
 ```
-O instalador valida os runtimes, inicializa `.sac/domains.md` (se ausente, sem jamais alterar arquivos existentes) e imprime o bloco de configuração MCP.
 
-### 3. Configurar o host MCP
-Copie o bloco JSON gerado no passo anterior para o arquivo de configuração do seu host MCP.
+The stdlib installer checks Python `>= 3.11` and Node `>= 22`, initializes `/path/to/your-project/.sac/domains.md` from `templates/domains.template.md` (**preserving existing `.sac/domains.md` byte-for-byte**), creates/updates `AGENTS.md`, idempotently injects boot hooks into existing `.cursorrules`/`CLAUDE.md`/`.github/copilot-instructions.md` (without creating ghost files), verifies `list-domains`, and prints the ready-to-paste `mcpServers` JSON block.
 
-**Exemplo para Claude Desktop** (`claude_desktop_config.json`):
+### Step 3: Register the MCP server in your AI client
+
+Paste the printed `"sac"` block into your MCP client config (for example Cursor, Claude Desktop, OpenCode, or Codex), pointing `args` to this repository's `mcp/server.mjs` and `SAC_ROOT` to your project:
+
 ```json
 {
   "mcpServers": {
     "sac": {
       "command": "node",
-      "args": [
-        "/caminho/absoluto/para/semantic-architecture-context/mcp/server.mjs"
-      ],
+      "args": ["/path/to/semantic-architecture-context/mcp/server.mjs"],
       "env": {
-        "SAC_ROOT": "/caminho/para/seu/projeto",
-        "SAC_PYTHON": "python"
+        "SAC_ROOT": "/path/to/your-project",
+        "SAC_PYTHON": "python3"
       }
     }
   }
 }
 ```
 
-### 4. Testar a conectividade
-Verifique se o seu projeto responde à descoberta de domínios via CLI:
+### Step 4: Index domains, tag symbols, and query context
+
+Verify the domain index and build/inspect maps for your project:
+
 ```bash
-python src/sac_scan.py list-domains --root /caminho/para/seu/projeto
+python src/sac_scan.py list-domains --root /path/to/your-project
+python src/sac_scan.py repo-map --root /path/to/your-project
+python src/sac_scan.py validate --root /path/to/your-project
 ```
 
-### 5. Usar no seu assistente / agente
-Reinicie seu host MCP. O agente agora pode invocar:
-- `list_sac_domains()`: Lista os domínios mapeados do projeto.
-- `get_sac_context(domain_id)`: Obtém o overlay de âncoras e restrições do domínio.
-- `get_sac_constraints(symbol, filepath)`: Valida o contrato e requisitos de verificação de um símbolo específico.
-- `discover_sac(domain_id)`: Retorna o inventário slim de tags do domínio.
+To onboard a module with any LLM, copy [`skills/`](skills/) (or point the agent) to [`skills/sac-onboard/SKILL.md`](skills/sac-onboard/SKILL.md) (human-approved `ASSESS` -> `TAG_DELTA` -> `REGISTER`). For everyday coding tasks, point it to [`skills/sac-execution-overlay/SKILL.md`](skills/sac-execution-overlay/SKILL.md).
+
+### Step 5: Enforce in GitHub Actions CI
+
+Copy [`ci/sac_guard.yml`](ci/sac_guard.yml) into your project (`.github/workflows/sac_guard.yml`, alongside `src/` if vendoring into your repo) so every pull request automatically runs:
+- `python src/sac_scan.py diff-check --base origin/${{ github.base_ref }}` (co-edit gate + advisory `affected_ui[]`)
+- `python src/sac_scan.py validate --root .` (strict orphan, grammar, UI slot, quality, cross-domain, and manifest checks)
 
 ---
 
-## Ferramentas MCP Disponíveis
+## Tag Grammar (`ARCH`, `REGR`, `DEPRECATED`, `UI`)
 
-| Tool | Função | Finalidade Principal |
+Place tags in contiguous single-line comment blocks (`//` or `#`, skipping contiguous doc/annotation lines such as `@...` or `#[...]`) directly above the target symbol:
+
+```dart
+// SAC:ARCH: RULE - AuthRepository: MUST NOT access UI state directly
+// SAC:REGR: CRITICAL - AuthRepository.refreshToken: MUST verify: SessionStore, TokenCache
+class AuthRepository { ... }
+
+// SAC:DEPRECATED: WARNING - LegacyAuthClient: MUST NOT be used; replacement: AuthRepository
+class LegacyAuthClient { ... }
+
+// SAC:UI: SCREEN - LoginScreenWidget: screen=auth.login.step1; triggers: AuthRepository.refreshToken; domain: auth_core; keys: login_submit_btn
+class LoginScreenWidget { ... }
+```
+
+| Tag | Triggers | Required Constraint Structure |
 |---|---|---|
-| `list_sac_domains` | Route | Catalog compacto de módulos e contagem de arquivos sem dump massivo. |
-| `get_sac_context` | Context | Monta o overlay do domínio (âncoras, REGR, DEPRECATED e hop1) em uma chamada. |
-| `get_sac_constraints` | Verify | Consulta cirúrgica das constraints e requisitos de verificação de um símbolo. |
-| `discover_sac` | Discover | Inventário slim de tags estruturais dentro dos limites dos arquivos do domínio. |
-| `assess_sac_capillarity` | Capillarity | Assessor on-demand de capilaridade e aderência de cenários de teste/revisão. |
+| `ARCH` | `RULE`, `CONSTRAINT` | Imperative rule containing `MUST`, `NEVER`, or `ONLY` |
+| `REGR` | `WARNING`, `CRITICAL` | Co-edit obligation ending with `verify: <sym1, sym2>` (no self-reference; checked statically by `diff-check` co-edit gate) |
+| `DEPRECATED` | `WARNING`, `CRITICAL` | Deprecation obligation ending with `replacement: <symbol\|none>` |
+| `UI` | `SCREEN`, `FLOW`, `ACTION` | Semicolon-separated slots: `screen=`, `triggers:`, `domain:`, optional `keys:` |
+
+Canonical grammar spec: [`docs/SAC_V2.md`](docs/SAC_V2.md) and [`docs/adr/0002-canonical-triggers-and-ui-tags.md`](docs/adr/0002-canonical-triggers-and-ui-tags.md).
 
 ---
 
-## Mecanismo de Verificação: Co-Edit Gate
+## 8 MCP Tools & Unified CLI
 
-O SAC utiliza um **co-edit gate** como modelo de verificação estática. Quando uma tag `SAC:REGR` declara alvos em `verify: TargetA, TargetB`, o verificador lexical checa se algo com o nome de cada alvo foi editado na mesma alteração: o nome pode ser um símbolo extraído de um arquivo alterado ou o basename de um arquivo alterado.
+Every MCP tool delegates strictly to `src/sac_scan.py` (parity guaranteed across CLI and Node stdio MCP, with `_perf` timing/size telemetry added in MCP responses):
 
-> [!NOTE]
-> O co-edit gate verifica somente que algo com o nome do alvo foi editado. Ele **não** verifica que um teste existe, **não** executa o teste e **não** verifica que o teste cobre o símbolo protegido. A correspondência lexical de co-edição não é uma garantia de comportamento em runtime.
+| MCP Tool | CLI Command | Layer | Purpose |
+|---|---|---|---|
+| `route_sac` | `route --path <f>` | L0 Route | **Call first when file is known.** Maps filepath -> `domain_id[]` from drawer `files:` lists. |
+| `locate_sac_ui` | `locate-ui --query <q>` | Locate UI | Finds UI components by visible label, i18n key (`ui_locale:`), `ValueKey`, route, or `screen=` (`NFKD` search; auto-refreshes `.sac/ui_map.json`). |
+| `find_sac_location` | `repo-map --query <q>` | Locate | Searches paths/symbols across 9 languages (`.dart`, `.ts`, `.tsx`, `.js`, `.mjs`, `.jsx`, `.py`, `.ps1`, `.go`; auto-refreshes `.sac/repo_map.md`). |
+| `list_sac_domains` | `list-domains` | Catalog | Returns slim L0 domain cards (`domain_id`, summary, `files_count`) or expands one `--domain`. |
+| `get_sac_context` | `context --domain <d>` | L1 Context | Loads `ARCH`, `REGR`, `DEPRECATED`, `hop1`, and active directives in one scoped scan (`--include-ui` adds `ui_routes[]`). |
+| `get_sac_constraints` | `lookup <sym> --path <f>` | L2 Verify | Exact contract lookup, `hop1` co-edit targets, `incoming_ui[]`, or `filepath_required` pause gate. |
+| `discover_sac` | `discover --domain <d>` | L3 Discover | Slim symbol/line inventory inside a domain's `files:`. |
+| `assess_sac_capillarity` | `capillarity --domain <d>` | Audit | On-demand claim-vs-tag coverage, context fitness, and payload checks (never on session boot). |
+
+Additional CLI governance commands: `signals`, `lint-tag`, `drawer-apply`, `gate`, `validate`, `diff-check`, `rename`, `audit-refs`, `split-domains`, `tag-diff`, `directives-lint`, `directives-select`, `directives-convert`.
 
 ---
 
-## Suporte de Linguagens e Limitações Atuais
+## 5 Portable LLM Skills (`skills/`)
 
-Na versão `0.1.0`, as linguagens reconhecidas pelo co-edit gate são
-uma dimensão de primeira classe da matriz de compatibilidade:
+Copy `skills/*` into your agent platform's skills folder (`.cursor/skills/`, `.claude/skills/`, `.agents/skills/`, etc.) so any LLM operates SAC consistently:
 
-| Linguagem | Extensão registrada | Comentário SAC usual |
+| Skill | Role | Entrypoint |
 |---|---|---|
-| Python | `.py` | `# SAC:` |
-| JavaScript | `.js` | `// SAC:` |
-| JavaScript com JSX | `.jsx` | `// SAC:` |
-| TypeScript | `.ts` | `// SAC:` |
-| TypeScript com JSX | `.tsx` | `// SAC:` |
-| Go | `.go` | `// SAC:` |
-| Dart | `.dart` | `// SAC:` |
-| PowerShell | `.ps1` | `# SAC:` |
-
-O reconhecimento de declarações é lexical e stdlib-only. Arquivos com tags SAC
-em extensões fora desse registro continuam falhando fechado no `diff-check`.
+| `sac-context` | Reference grammar, contracts, and tool guide | [`skills/sac-context/SKILL.md`](skills/sac-context/SKILL.md) |
+| `sac-execution-overlay` | Mandatory workflow for code changes & Q&A (`Route -> Context -> Verify`) | [`skills/sac-execution-overlay/SKILL.md`](skills/sac-execution-overlay/SKILL.md) |
+| `sac-onboard` | Human-approved onboarding (`ASSESS` -> `TAG_DELTA` -> `REGISTER`) | [`skills/sac-onboard/SKILL.md`](skills/sac-onboard/SKILL.md) |
+| `sac-delegate` | High-scale batch onboarding orchestrator (`scan -> plan -> finalize`) | [`skills/sac-delegate/SKILL.md`](skills/sac-delegate/SKILL.md) |
+| `project-directives` | Governance table (`.context/DIRECTIVES.md`) & v5.1 drawer rules | [`skills/project-directives/SKILL.md`](skills/project-directives/SKILL.md) |
 
 ---
 
-## Documentação Adicional
+## Supported Languages
 
-- [Release Gate (Critérios para Tag 0.1.0)](RELEASE_GATE.md)
-- [Política do Projeto e Limites de Implementação](docs/PROJECT_POLICY.md)
-- [Pós-execução: piloto em projeto novo e atualização de consumidores legados](docs/POST_EXECUTION_ADOPTION.md)
-- [Changelog e Histórico de Releases](CHANGELOG.md)
-- [Guia Detalhado de Instalação](docs/INSTALL.md)
-- [Especificação Operacional SAC v2](docs/SAC_V2.md)
-- [Template de Domínios](templates/domains.template.md)
-- [Governança Aberta](GOVERNANCE.md)
-- [Guia de Contribuição](CONTRIBUTING.md)
-- [Código de Conduta](CODE_OF_CONDUCT.md)
-- [Licença MIT](LICENSE)
+- **Comment & orphan validation (`validate`):** 18+ code extensions supporting `//` or `#` headers (`.dart`, `.py`, `.ps1`, `.js`, `.mjs`, `.jsx`, `.ts`, `.tsx`, `.kt`, `.swift`, `.java`, `.go`, `.rs`, `.cs`, `.c`, `.cc`, `.cpp`, `.h`, `.hpp`).
+- **Lexical `DeclSpan` declarations (`repo-map`, `signals`, `diff-check`):** 9 extensions (`.dart`, `.ts`, `.tsx`, `.js`, `.mjs`, `.jsx`, `.py`, `.ps1`, `.go`) — zero external tree-sitter runtime required.
+
+---
+
+## Documentation & Governance
+
+- [Architecture Overview (`docs/README.md`)](docs/README.md)
+- [SAC V2 Specification (`docs/SAC_V2.md`)](docs/SAC_V2.md)
+- [Domain Index & Split-v1 Drawers (`docs/SAC_domains.md`)](docs/SAC_domains.md)
+- [Validation, Signals & Preamble Settings (`docs/SAC_validate.md`)](docs/SAC_validate.md)
+- [Bootstrap & MCP Setup (`docs/SAC_BOOTSTRAP.md`)](docs/SAC_BOOTSTRAP.md)
+- [L0 Boot Snippet (`docs/SAC_L0.md`)](docs/SAC_L0.md)
+- [Install Guide (`docs/INSTALL.md`)](docs/INSTALL.md)
+- [Changelog (`CHANGELOG.md`)](CHANGELOG.md) | [Release Gate (`RELEASE_GATE.md`)](RELEASE_GATE.md) | [Project Policy (`docs/PROJECT_POLICY.md`)](docs/PROJECT_POLICY.md)
+- [Governance (`GOVERNANCE.md`)](GOVERNANCE.md) | [Contributing (`CONTRIBUTING.md`)](CONTRIBUTING.md)
+
+## Repository Layout
+
+```text
+.sac/                 # Standalone domain manifest (split-v1 or monolith)
+src/                  # 15 stdlib Python SAC engine modules + package init
+mcp/                  # Node (>= 22) stdio MCP adapter (8 tools) + conformance smoke suite
+skills/               # 5 portable LLM skills (context, overlay, onboard, delegate, directives)
+templates/            # Project boot & domain manifest templates
+docs/                 # Full specifications, examples, L0 boot contract, ADRs
+ci/                   # GitHub Actions guard workflow, PS1 wrapper, DoD verifiers
+tests/                # Stdlib unittest suite
+install.py            # Non-destructive project installer & MCP config generator
+pyproject.toml        # Python packaging & `sac` CLI entrypoint
+```

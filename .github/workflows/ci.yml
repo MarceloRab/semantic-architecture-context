@@ -53,7 +53,7 @@ jobs:
         run: python3 .github/scripts/check_version.py
 
   validation:
-    name: SAC Validation & Index Build (Python ${{ matrix.python-version }})
+    name: SAC Validation, Repo-Map & Unit Tests (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
@@ -73,8 +73,13 @@ jobs:
       - name: Run SAC validate
         run: python src/sac_scan.py validate --root .
 
-      - name: Build SAC symbol index
-        run: python src/sac_scan.py index-build --root .
+      - name: Build and verify SAC repo-map
+        run: |
+          python src/sac_scan.py repo-map --root .
+          python src/sac_scan.py repo-map --check --root .
+
+      - name: Run Python unit test suite
+        run: python -m unittest discover -s tests -v
 
   smoke:
     name: MCP & CLI Smoke Tests (Python ${{ matrix.python-version }}, Node ${{ matrix.node-version }})

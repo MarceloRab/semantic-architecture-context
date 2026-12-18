@@ -169,30 +169,55 @@ def test_dod_4_no_host_config_writes() -> Tuple[bool, str]:
 
     tree = ast.parse(content, filename=str(install_file))
 
-    # Inspect all file operations (open, copy, mkdir, write)
-    write_operations: List[str] = []
+    allowed_open_targets = {
+        "cursorrules_path",
+        "claude_md_path",
+        "copilot_path",
+        "target_agents_md",
+    }
+    allowed_copy_dests = {"target_manifest"}
+
+    write_targets: List[str] = []
     for node in ast.walk(tree):
-        if isinstance(node, ast.Call):
-            func_name = ""
-            if isinstance(node.func, ast.Name):
-                func_name = node.func.id
-            elif isinstance(node.func, ast.Attribute):
-                func_name = node.func.attr
+        if not isinstance(node, ast.Call):
+            continue
+        func_name = ""
+        if isinstance(node.func, ast.Name):
+            func_name = node.func.id
+        elif isinstance(node.func, ast.Attribute):
+            func_name = node.func.attr
 
-            if func_name in ("copy", "copy2", "copyfile", "move"):
-                write_operations.append(f"shutil.{func_name}")
-            elif func_name == "open":
-                # Check mode argument if present
-                if len(node.args) >= 2 and isinstance(node.args[1], ast.Constant):
-                    mode = node.args[1].value
-                    if "w" in mode or "a" in mode or "+" in mode:
-                        write_operations.append(f"open(mode={mode})")
+        if func_name in ("home", "expanduser", "expandvars"):
+            return False, f"Forbidden host-path discovery call '{func_name}' found in install.py"
 
-    # In install.py, the ONLY write/copy operation must be copying template to target_manifest
-    if len(write_operations) != 1 or write_operations[0] != "shutil.copy2":
-        return False, f"Unexpected write operations in install.py: {write_operations}"
+        if func_name in ("copy", "copy2", "copyfile", "move"):
+            dest_name = node.args[1].id if len(node.args) >= 2 and isinstance(node.args[1], ast.Name) else "<unknown>"
+            if dest_name not in allowed_copy_dests:
+                return False, f"Unexpected {func_name} destination in install.py: {dest_name}"
+            write_targets.append(f"shutil.{func_name}->{dest_name}")
+        elif func_name == "open":
+            if len(node.args) >= 2 and isinstance(node.args[1], ast.Constant):
+                mode = str(node.args[1].value)
+                if "w" in mode or "a" in mode or "+" in mode:
+                    target_name = node.args[0].id if isinstance(node.args[0], ast.Name) else "<unknown>"
+                    if target_name not in allowed_open_targets:
+                        return False, f"Unexpected write target for open(..., {mode!r}): {target_name}"
+                    write_targets.append(f"open->{target_name}")
 
-    return True, "install.py code inspection confirmed zero writes to host MCP configuration files (only copy2 to target .sac/domains.md)."
+    for host_cfg in ("claude_desktop_config.json", "mcp.json", "settings.json", ".opencode.json", "config.toml"):
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "open":
+                for arg in node.args:
+                    if isinstance(arg, ast.Constant) and host_cfg in str(arg.value):
+                        return False, f"Forbidden write/open targeting host MCP config: {host_cfg}"
+
+    if not write_targets:
+        return False, "No expected target initialization writes found in install.py"
+
+    return True, (
+        "install.py AST verified zero host-path/MCP-config writes; writes restricted to target repo "
+        f"paths ({', '.join(sorted(set(write_targets)))})."
+    )
 
 
 def test_dod_5_stdlib_only_imports() -> Tuple[bool, str]:

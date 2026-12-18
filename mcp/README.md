@@ -1,37 +1,37 @@
-# SAC MCP Node — short runbook
+# SAC MCP Node — runbook
 
-Primary Cursor/stdio entry for SAC. Tags in source code are SSOT; the thin Node adapter delegates parsing and context assembly to the Python CLI.
+Primary stdio MCP entry for SAC. Tags in source code are the single source of truth (SSOT); this thin Node adapter delegates parsing, indexing, UI lookup, and context assembly to the Python CLI (`src/sac_scan.py`).
 
 ## Requirements
 
-- Node >= 18
-- Python 3.12+ on PATH (or set `SAC_PYTHON`)
+- Node >= 22
+- Python 3.11+ on `PATH` (or set `SAC_PYTHON`)
 
 ## Install
 
-```powershell
-cd sac-context/mcp
+```bash
+cd mcp
 npm ci
 ```
 
 ## Run (stdio MCP)
 
-```powershell
-$env:SAC_ROOT = "C:\path\to\project"
-# optional: $env:SAC_PYTHON = "C:\...\python.exe"
+```bash
+export SAC_ROOT="/path/to/project"
+# optional: export SAC_PYTHON="/path/to/python3"
 node server.mjs
 ```
 
-Default `SAC_ROOT` when unset: repository root two levels above this folder (`sac-context/mcp` → project root).
+Default `SAC_ROOT` when unset: repository root above `mcp/` in standalone checkouts (`..`), or two levels above when embedded inside `sac-context/mcp` (`../..`).
 
-## Cursor snippet (apply in Track 5 / host)
+## Host MCP snippet
 
 ```json
 {
   "mcpServers": {
     "sac": {
       "command": "node",
-      "args": ["${workspaceFolder}/sac-context/mcp/server.mjs"],
+      "args": ["/path/to/semantic-architecture-context/mcp/server.mjs"],
       "env": {
         "SAC_ROOT": "${workspaceFolder}"
       }
@@ -40,17 +40,27 @@ Default `SAC_ROOT` when unset: repository root two levels above this folder (`sa
 }
 ```
 
-## Runtime contract
+## Tools (8)
 
-`list_sac_domains` routes intent compactly; `get_sac_context(domain_id)` assembles anchors + all `REGR`/`DEPRECATED` + hop1 for one selected domain; `DEPRECATED` carries `replacement` and blocks new use; `get_sac_constraints` verifies a precise target; `discover_sac` is optional inventory; `assess_sac_capillarity(domain_id)` compares declared `coverage_claims` to physical tags and evaluates context fitness (**on-demand only** — never boot/L0). Axes: (A) `status` `UNRATED|INVALID_CONTRACT|INSUFFICIENT|SUFFICIENT`; (B) `fitness_status` `TOO_THIN|UNFIT|OVER_SELECT|FIT`; (C) `payload_status` `OK|OVER_BUDGET` + `payload_warn`. `quality_status=PASS` when `SUFFICIENT`+`FIT`+(`OK`|`OVER_BUDGET`); OVER_BUDGET is WARN-only — MUST NOT thin domain. Responses include `_perf.elapsed_ms` and `_perf.payload_bytes`. `SAC_CONTEXT_MAX_BYTES` defaults to **12288**; overflow returns explicit `context_payload_too_large` without constraints (MUST Discover→Verify).
+1. `route_sac(filepath)` — Route a known file to its `domain_id[]` from drawer `files:` (empty list = unrouted).
+2. `find_sac_location(query, limit?)` — Case-insensitive substring locate over `.sac/repo_map.md` (auto-refreshes if missing/stale; CLI `repo-map --check` remains read-only).
+3. `locate_sac_ui(query, domain?, screen?, limit?)` — Reverse UI lookup across `.sac/ui_map.json` (visible text, i18n keys via `ui_locale`, widget/action symbols, `screen=`).
+4. `list_sac_domains(domain_id?)` — Compact L0 catalog from `.sac/domains.md` (or expand one domain).
+5. `get_sac_context(domain_id, include_ui?)` — Assemble domain `ARCH`, `REGR`, and `DEPRECATED` constraints, scoped/cross-domain `hop1`, directives, and optional `ui_routes[]`.
+6. `get_sac_constraints(symbol_name, filepath?, domain_id?)` — Verify exact target constraints (`incoming_ui[]` when targeted by `SAC:UI`; omitting `filepath` yields `filepath_required`).
+7. `discover_sac(domain_id)` — Physical tag inventory scoped to domain `files:`.
+8. `assess_sac_capillarity(domain_id)` — On-demand claims vs physical tags & fitness assessment (never part of boot/L0).
 
-## Smoke (no Cursor)
+## Runtime contracts
 
-```powershell
-cd sac-context/mcp
-npm run smoke
+- `SAC_CONTEXT_MAX_BYTES` defaults to **12288** (configurable via `.sac/domains.md` `context_max_bytes:`). Overflow emits elastic `OVER_BUDGET` partial context sorted by retention priority (`REGR: CRITICAL` > `REGR: WARNING` > `DEPRECATED` > anchor `ARCH: RULE` > anchor `ARCH: CONSTRAINT` > supplemental `ARCH: RULE` > supplemental `ARCH: CONSTRAINT`), placing dropped entries in `omitted_constraints[]`.
+- `diff-check` is a static lexical co-edit gate supporting `.dart`, `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.py`, `.ps1`, and `.go` across `+`/`-` hunks (blocking `REGR: CRITICAL` and signature edits on `REGR: WARNING`, honoring explicit `SAC-ACK: <symbol>`, and listing `affected_ui[]` as advisory).
+- `sac_scan.py rename --old <old> --new <new> [--path <file>] [--write]` propagates renames atomically across code tags, `verify:`, `SAC:UI triggers:`, and domain drawers.
+
+## Smoke
+
+```bash
+node mcp/smoke.mjs
 ```
 
-Compares Node lookup/list-domains/discover JSON to CLI (COR-GATE-1).
-Smoke: compact catalog; discover scoped; hop1 scoped; MCP≡CLI filepath_required;
-membership; domain_id on Verify; parity with --path.
+Verifies Node-to-CLI JSON parity, strict/idempotent conformance corpus, `split-v1` + `repo-map`, UI bridge (`SAC:UI` + `locate-ui` + `incoming_ui[]` + `affected_ui[]` + `rename`), standalone `.sac/` layout, and missing-Python error handling.

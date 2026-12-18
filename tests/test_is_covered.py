@@ -1,4 +1,4 @@
-"""Approved Track 04 tests for complete-set diff coverage."""
+"""Canonical 0.2.0 tests for complete-set diff coverage and SAC-ACK overrides."""
 
 import os
 import tempfile
@@ -40,7 +40,7 @@ class CompleteCoverageTest(unittest.TestCase):
     def source(self, target: str = "testChargeIdem") -> str:
         return self.write(
             "lib/pay.dart",
-            "// SAC:REGR: on=payment_change - charge: MUST verify: "
+            "// SAC:REGR: CRITICAL - charge: MUST verify: "
             f"{target}\nvoid charge() {{}}\n",
         )
 
@@ -64,7 +64,7 @@ class CompleteCoverageTest(unittest.TestCase):
         first = self.source("testNotChanged")
         second = self.write(
             "lib/refund.dart",
-            "// SAC:REGR: on=refund_change - refund: MUST verify: testRefund\n"
+            "// SAC:REGR: CRITICAL - refund: MUST verify: testRefund\n"
             "void refund() {}\n",
         )
         result = diff_check(

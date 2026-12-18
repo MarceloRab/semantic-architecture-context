@@ -8,7 +8,7 @@ This document defines how the Semantic Architecture Context (SAC) standard, its 
 
 SAC is governed by principles of **determinism, contract safety, and verifiable evidence**:
 
-1. **In-Code Tags are SSOT:** Source code comments (`// SAC:ARCH:...`, `// SAC:REGR:...`, `// SAC:DEPRECATED:...`) are the immutable runtime source of truth. Indexes and manifests are derived boundaries, not authorities.
+1. **In-Code Tags are SSOT:** Source code comments (`// SAC:ARCH:...`, `// SAC:REGR:...`, `// SAC:DEPRECATED:...`, `// SAC:UI:...`) are the immutable runtime source of truth. Indexes and manifests are derived boundaries, not authorities.
 2. **Explicit Errors Beat Guessed Recovery:** No silent fallback, heuristic guessing, or error masking is permitted. If an environment or syntax precondition is violated, the system emits an explicit, actionable error.
 3. **Surgical Evolution:** Changes must be minimal, traceable, and strictly scoped. Structural changes require formal Architectural Decision Records (ADRs).
 4. **Interface Parity:** Every capability exposed through the Model Context Protocol (MCP) server must have an equivalent CLI command with identical structured output.
