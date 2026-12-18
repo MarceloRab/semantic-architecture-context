@@ -97,6 +97,7 @@ def _norm_diff_path(raw: str, strip_prefix: str | None = None) -> str:
     return token
 
 
+# SAC:ARCH: RULE - _parse_diff: MUST parse unified diffs deterministically and preserve hunk line numbers.
 def _parse_diff(diff_text: str) -> _ParsedDiff:
     """Parse unified diff for changed files, +/- line attributions, deleted SAC:REGR tags, and diff ACKs."""
     changed_lines: dict[str, set[int]] = {}
@@ -421,6 +422,7 @@ def _violation_to_dict(v: Violation) -> dict:
     }
 
 
+# SAC:ARCH: RULE - diff_check: MUST fail closed when a changed tagged symbol lacks coverage or acknowledgement.
 def diff_check(
     diff_text: str,
     root: str,
@@ -724,6 +726,7 @@ def diff_check(
     )
 
 
+# SAC:ARCH: RULE - _git_diff: MUST call git non-interactively with explicit utf-8 decoding and surface failures.
 def _git_diff(base: str, root: str) -> str:
     """Return unified diff from ``base`` to HEAD."""
     try:
@@ -747,6 +750,7 @@ def _git_diff(base: str, root: str) -> str:
     return result.stdout
 
 
+# SAC:ARCH: RULE - run_diff_check: MUST return nonzero exit when violations exist and never execute tests.
 def run_diff_check(
     patch: str | None,
     base: str | None,

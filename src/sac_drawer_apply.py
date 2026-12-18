@@ -66,6 +66,7 @@ def parse_expect(items: list[str]) -> tuple[list[tuple[str, str | None]], dict[s
     return parsed, None
 
 
+# SAC:ARCH: RULE - plan_spec: MUST build a complete plan before writing any drawer file.
 def plan_spec(root: str, spec_text: str) -> dict[str, Any]:
     """Changes for one drawer spec: {rel: (old_text|None, new_text)} or an error payload."""
     gate = _split_gate(root)
@@ -122,6 +123,7 @@ def plan_spec(root: str, spec_text: str) -> dict[str, Any]:
     }
 
 
+# SAC:ARCH: RULE - plan_directives_table: MUST reject malformed directives tables instead of guessing structure.
 def plan_directives_table(root: str, table_text: str) -> dict[str, Any]:
     """Changes setting `- directives:` in each listed drawer, or an error payload."""
     gate = _split_gate(root)
@@ -224,6 +226,7 @@ def plan_field_table(root: str, table_text: str) -> dict[str, Any]:
     return {"changes": changes, "approval_required": f"APROVAR SAC FIELDS {','.join(sorted(rows))}"}
 
 
+# SAC:ARCH: RULE - plan_meta: MUST validate meta fields against the closed schema before planning edits.
 def plan_meta(root: str, items: list[str]) -> dict[str, Any]:
     """Change set/remove (`none`) of index preamble settings (INDEX_META_KEYS), checked before any write."""
     gate = _split_gate(root)
@@ -368,6 +371,7 @@ def _set_fields(old: str, did: str, rel: str, fields: list[tuple[str, str | None
     return "\n".join(lines) + "\n", None
 
 
+# SAC:ARCH: RULE - apply_plan: MUST apply drawer edits all-or-nothing and abort on any failed expectation.
 def apply_plan(
     root: str, plan: dict[str, Any], write: bool, expect: list[tuple[str, str | None]] | None = None
 ) -> dict[str, Any]:

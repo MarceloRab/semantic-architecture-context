@@ -433,6 +433,7 @@ def parse_sac_domains(root: str, *, tolerant: bool = False) -> list[dict[str, An
         raise
 
 
+# SAC:ARCH: RULE - resolve_domain: MUST resolve domains by stable id and fail on unknown ids.
 def resolve_domain(
     root: str, domain_id: str, *, mode: str
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
@@ -530,6 +531,7 @@ def scan_ignore_keys(root: str) -> frozenset[str]:
     return frozenset(normalize_repo_path(rel) for rel in scan_ignore_entries(root)[0])
 
 
+# SAC:ARCH: RULE - is_scan_ignored: MUST apply scan_ignore entries identically across scan and validate.
 def is_scan_ignored(root: str, path: str, keys: frozenset[str]) -> bool:
     """True when `path` (a directory under root) is one of the ignored dirs."""
     if not keys:
@@ -1045,6 +1047,7 @@ def domains_covering_filepath(
     return hits
 
 
+# SAC:ARCH: RULE - route_payload: MUST route paths to domains deterministically and report unrouted paths explicitly.
 def route_payload(root: str, paths: list[str]) -> dict[str, Any]:
     """File -> domain route: {path: [domain_id...]} from drawer files: only.
 

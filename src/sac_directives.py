@@ -39,6 +39,7 @@ def _cells(line: str) -> list[str]:
     return [c.strip().replace(_ESCAPED_PIPE, "|") for c in body.split("|")]
 
 
+# SAC:ARCH: RULE - parse_directives_table: MUST parse only the closed directives table grammar and reject unknown shapes.
 def parse_directives_table(text: str) -> dict[str, Any]:
     """{'has_scope': bool, 'rows': {ID: {column: value}}}; raises on a broken table.
 
@@ -255,6 +256,7 @@ def _model_item_problems(domain: dict[str, Any]) -> list[str]:
 # --- selection and --overlay (MUST-12, MUST-38, MUST-39, MUST-41) -------------------
 
 
+# SAC:ARCH: RULE - select_directives: MUST select active directives deterministically for the given domain and target.
 def select_directives(
     table_text: str, domains: list[dict[str, Any]], selected: list[str], extra_gaps: dict[str, str] | None = None
 ) -> dict[str, Any]:
@@ -309,6 +311,7 @@ def select_directives(
     return {"selection": selection, "not_active": not_active, "errors": errors, "gaps": gaps}
 
 
+# SAC:ARCH: RULE - apply_delta: MUST apply directive deltas only after validation and never mutate silently.
 def apply_delta(
     table_text: str, domains: list[dict[str, Any]], delta: list[dict[str, Any]], source: str, date: str
 ) -> tuple[str, list[dict[str, Any]], dict[str, str], list[tuple[str, str, str]]]:
@@ -495,6 +498,7 @@ _EVIDENCE_RE = re.compile(r"Evidence: \S")
 _COMMAND_RE = re.compile(r"`[^`]+`")
 
 
+# SAC:ARCH: RULE - lint_model: MUST report every directive model violation explicitly without auto-correcting.
 def lint_model(table_text: str | None, domains: list[dict[str, Any]]) -> dict[str, Any]:
     """Model state of table + drawers: {'adopted', 'entries', 'errors', 'gaps'}.
 

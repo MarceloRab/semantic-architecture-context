@@ -1007,6 +1007,7 @@ def _scan_lines(lines: Any, ext: str, dart_pkg: str | None) -> tuple[list[str], 
     return imports, decls
 
 
+# SAC:ARCH: RULE - build_repo_map: MUST list declarations deterministically with line spans for every mapped file.
 def build_repo_map(root: str) -> dict[str, Any]:
     """Walk the project (engine ignore dirs + hidden dirs + index `scan_ignore:`) and derive per-file entries."""
     from sac_domains import is_scan_ignored, scan_ignore_keys
@@ -1042,6 +1043,7 @@ def render_repo_map(data: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+# SAC:ARCH: RULE - write_repo_map: MUST write the repo map only to the declared target path.
 def write_repo_map(root: str) -> dict[str, Any]:
     data = build_repo_map(root)
     out = repo_map_path(root)
@@ -1051,6 +1053,7 @@ def write_repo_map(root: str) -> dict[str, Any]:
     return {"mode": "repo_map_build", "map_path": out, "file_count": data["file_count"]}
 
 
+# SAC:ARCH: RULE - check_repo_map: MUST report stale maps read-only and never refresh as a side effect.
 def check_repo_map(root: str) -> dict[str, Any]:
     """ok only when the on-disk map equals a fresh render (no write)."""
     out = repo_map_path(root)
@@ -1162,6 +1165,7 @@ def _resolve_import(root: str, importer: str, target: str) -> list[str]:
     return sorted(dict.fromkeys(found))
 
 
+# SAC:ARCH: RULE - query_repo_map: MUST rank matches deterministically and respect the query limit.
 def query_repo_map(root: str, query: str, limit: int = _DEFAULT_QUERY_LIMIT) -> dict[str, Any]:
     """Case-insensitive substring match on file path or symbol name.
 

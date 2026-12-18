@@ -102,6 +102,7 @@ _CELL_SPLIT_RE = re.compile(r"(?<!\\)\|")
 DIRECTIVE_GAP_CODE = "directive_gap"
 
 
+# SAC:ARCH: RULE - is_blocking: MUST classify warning codes consistently with the documented blocking set.
 def is_blocking(warning: str) -> bool:
     if warning_code(warning) == DIRECTIVE_GAP_CODE:
         return False
@@ -469,6 +470,7 @@ def tag_without_claim(domain: dict, rel: str, symbol: str, tag_type: str) -> str
             f"file={rel} enters_context=yes requires_claim={'yes' if requires_claim else 'no'}")
 
 
+# SAC:ARCH: RULE - lint_tags: MUST lint every tag against grammar, quality and claim rules without skipping.
 def lint_tags(root: str, rows: list[dict], spec_domain: dict | None = None) -> dict:
     """Lint every ADD/REPLACE line against the state after the table (and `spec_domain`, when given).
 
@@ -727,6 +729,7 @@ def render_orphans(orphans: list[Orphan]) -> str:
     return "\n".join(lines)
 
 
+# SAC:ARCH: RULE - find_cross_domain_violations: MUST flag tagged symbols reached across domains without a contract.
 def find_cross_domain_violations(
     root: str,
     extra_exts: Iterable[str] | None = None,

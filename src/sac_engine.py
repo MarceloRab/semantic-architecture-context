@@ -492,6 +492,7 @@ def _scan_file(path: str, warnings: list[str]) -> list[SacTag]:
     return tags
 
 
+# SAC:ARCH: RULE - scan: MUST scan only supported files and report grammar errors with file and line.
 def scan(
     root: str,
     extra_exts: Iterable[str] | None = None,
@@ -765,6 +766,7 @@ def discover_domain(
     }
 
 
+# SAC:ARCH: RULE - build_domain_context: MUST honor the context byte budget and drop lower-priority constraints first.
 def build_domain_context(
     root: str,
     domain_id: str,
@@ -1167,6 +1169,7 @@ def ui_trigger_matches_symbol(trigger_tok: str, symbol: str, qualified_symbol: s
     return False
 
 
+# SAC:ARCH: RULE - find_incoming_ui: MUST return reverse UI references as advisory data outside the context budget.
 def find_incoming_ui(
     root: str,
     symbol: str,

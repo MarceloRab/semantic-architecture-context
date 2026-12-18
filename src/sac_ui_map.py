@@ -346,6 +346,7 @@ def _extract_file_ui(
     return tag_dicts, signals
 
 
+# SAC:ARCH: RULE - build_ui_map: MUST derive ui_map entries only from SAC:UI tags and never invent routes.
 def build_ui_map(root: str) -> dict[str, Any]:
     """Walk repo and build deterministic UI index (SAC:UI tags + UI signals + locale)."""
     locale_map, locale_status, locale_file, locale_error = _load_locale(root)
@@ -402,10 +403,12 @@ def build_ui_map(root: str) -> dict[str, Any]:
     }
 
 
+# SAC:ARCH: RULE - render_ui_map: MUST render deterministic sorted output so repeated builds are byte-identical.
 def render_ui_map(data: dict[str, Any]) -> str:
     return json.dumps(data, ensure_ascii=False, indent=1, sort_keys=True) + "\n"
 
 
+# SAC:ARCH: RULE - check_ui_map: MUST report staleness against tags without rewriting the committed ui_map.
 def check_ui_map(root: str) -> dict[str, Any]:
     """Strictly read-only check of sac-context/.sac/ui_map.json."""
     out = ui_map_path(root)
@@ -524,6 +527,7 @@ def _score_candidate(
     return (tier, term_penalty * 10 + sig_bonus, matched_signals[:_MAX_SIGNALS_PER_CARD])
 
 
+# SAC:ARCH: RULE - query_ui_map: MUST normalize queries with NFKD and ui_locale before matching screens.
 def query_ui_map(
     root: str,
     query: str,

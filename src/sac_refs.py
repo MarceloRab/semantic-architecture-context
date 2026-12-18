@@ -39,6 +39,7 @@ _SKIP_DIRS = frozenset(
 _MAX_FILE_BYTES = 2 * 1024 * 1024
 
 
+# SAC:ARCH: RULE - audit_refs: MUST report references read-only and never modify files while auditing.
 def audit_refs(root: str, keys: list[str], history: list[str], excepted: list[str]) -> dict[str, Any]:
     """Hits per class (`<file>:<line>: <key>`), live count and skipped files."""
     from sac_domains import is_scan_ignored, scan_ignore_keys
@@ -65,6 +66,7 @@ def audit_refs(root: str, keys: list[str], history: list[str], excepted: list[st
             "skipped": {k: v for k, v in skipped.items() if v}}
 
 
+# SAC:ARCH: RULE - render_audit_refs: MUST keep audit rendering deterministic and free of environment data.
 def render_audit_refs(report: dict[str, Any]) -> str:
     lines: list[str] = []
     for name in CLASSES:
@@ -353,6 +355,7 @@ def _rewrite_tag_line(
     return body + eol, kinds, ambiguous
 
 
+# SAC:ARCH: RULE - rename_symbol: MUST propagate renames atomically through tags and SAC:UI triggers or abort untouched.
 def rename_symbol(
     root: str,
     old: str,
@@ -630,6 +633,7 @@ def rename_symbol(
     }
 
 
+# SAC:ARCH: RULE - render_rename: MUST show every planned edit before any rename is applied.
 def render_rename(report: dict[str, Any]) -> str:
     if report.get("error"):
         lines = [f"error ({report.get('code')}): {report.get('message')}"]

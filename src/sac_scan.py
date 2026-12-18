@@ -121,6 +121,7 @@ class SacArgumentParser(argparse.ArgumentParser):
         sys.exit(2)
 
 
+# SAC:ARCH: RULE - resolve_package_version: MUST read the version from the single package manifest and fail if missing.
 def resolve_package_version() -> str:
     """Resolve project version from mcp/package.json (SSOT).
 
@@ -1118,6 +1119,7 @@ def _cmd_discover(args: argparse.Namespace) -> int:
     return 1 if payload.get("error") else 0
 
 
+# SAC:ARCH: RULE - _cmd_context: MUST emit context payloads exactly as built by the engine.
 def _cmd_context(args: argparse.Namespace) -> int:
     if not os.path.isdir(args.root):
         print(f"error: root is not a directory: {args.root}", file=sys.stderr)
@@ -1294,6 +1296,7 @@ def _cmd_split_domains(args: argparse.Namespace) -> int:
     return 0
 
 
+# SAC:ARCH: RULE - _cmd_diff_check: MUST surface diff-check violations as a nonzero exit code.
 def _cmd_diff_check(args: argparse.Namespace) -> int:
     if args.patch is None and args.base is None:
         print("error: diff-check requires --patch or --base", file=sys.stderr)
@@ -1318,6 +1321,7 @@ def _cmd_diff_check(args: argparse.Namespace) -> int:
     return exit_code
 
 
+# SAC:ARCH: RULE - _cmd_validate: MUST propagate validate exit status unchanged to the CLI caller.
 def _cmd_validate(args: argparse.Namespace) -> int:
     if not os.path.isdir(args.root):
         print(f"error: root is not a directory: {args.root}", file=sys.stderr)
